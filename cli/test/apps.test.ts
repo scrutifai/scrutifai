@@ -34,6 +34,7 @@ test('apps: the list, by kind, with each pack\'s size, what is on the computers,
       'Every computer also has a browser, LibreOffice, Python and the everyday tools.',
       'Add a program:     npx scrutifai apps add <name>',
       'Remove a program:  npx scrutifai apps remove <name>',
+      'More programs, made by other people: npx scrutifai apps community',
     ]);
     // listing changes nothing and builds nothing
     assert.equal(p.w.builds.length, 1);
@@ -158,7 +159,7 @@ test('apps add and remove: a name that is no program, or no name at all, says so
     assert.deepEqual(p.ctx.lines, ['Give the name of a program, for example: npx scrutifai apps add beta']);
     forget(p);
     assert.equal(await run(p, 'polish'), 1);
-    assert.deepEqual(p.ctx.lines, ['The apps command takes add or remove, or nothing for the list: npx scrutifai apps']);
+    assert.deepEqual(p.ctx.lines, ['The apps command takes add, remove or community, or nothing for the list: npx scrutifai apps']);
     assert.equal(readApps(p.inst.dir).choice, 'basic');
     assert.equal(p.w.builds.length, 1);
   } finally { p.done(); }
@@ -236,7 +237,7 @@ test('appsStatus: every pack with what a page shows, the choice, what is install
     });
     assert.deepEqual(s.packs.find((x) => x.id === 'addon'), {
       id: 'addon', name: 'Addon (for Zeta)', summary: 'More brushes for Zeta.', category: 'Graphics and photo', size_mb: 40,
-      recommended: false, tested: true, needs: ['zeta'], chosen: true, installed: true, failed: false,
+      recommended: false, tested: true, needs: ['zeta'], chosen: true, installed: true, failed: false, community: false, author: '',
     });
     // a pack that came in because another needs it is chosen too
     assert.deepEqual(s.packs.filter((x) => x.chosen).map((x) => x.id), ['addon', 'zeta']);

@@ -11,6 +11,8 @@ export const CLOUD_KIND = 'cloud_login'
 export const CLOUD_ENTRY = 'scrutifai-cloud'
 /** The web address of ScrutifAI's servers (cli/src/config.ts DEFAULT_WEB): where their sign-in page is. */
 export const SERVERS_WEB = 'https://app.scrutifai.com'
+/** Where the plans for the computers on the servers are shown and bought. Nothing is paid for in this app. */
+export const PLANS_URL = `${SERVERS_WEB}/plan`
 /** The words the command line puts before the sign-in link in its line (cli/src/helper_cloud.ts LINK_LEAD). */
 export const LINK_LEAD = 'If no page opened, open this link:'
 

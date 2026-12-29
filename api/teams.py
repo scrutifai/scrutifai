@@ -45,7 +45,7 @@ import re
 import shlex
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -597,6 +597,54 @@ def add_system_line(db: AsyncSession, team_id: uuid.UUID, text: str) -> None:
     db.add(TeamMessage(team_id=team_id, sender=SYSTEM, to_label=None, text=text, files=[], mentions=[]))
 
 
+# -- the idle stop (owner 2026-12-28) --------------------------------------------------------------
+
+IDLE_LINE = "The team was stopped because nothing happened for {n} minutes. Its files are saved."
+
+
+def idle_clock(runs: list[Run]) -> datetime | None:
+    """When the team last did something, or None while its idle clock does not run: the idle stop is off
+    (`settings.external_idle_stop`), no computer of the team is running, or one is at work (its agent is busy, it is
+    starting, or the owner uses its desktop). The newest call on any running computer counts for the whole team, so a
+    computer that waits while a teammate works is never idle by itself. `settings.idle_warn_minutes` after it the page
+    asks "Are you still there?" (`idle_out`, `still_here`), and `settings.idle_minutes` after it the reaper stops the
+    whole team (worker/reaper.py `stop_idle_teams`)."""
+    if not settings.external_idle_stop:
+        return None
+    running = [r for r in runs if r.status == Status.running.value]
+    if not running or any(r.agent_busy for r in running):
+        return None
+    if any(r.status in (Status.starting.value, Status.user_control.value) for r in runs):
+        return None
+    return max(r.last_activity_at or r.started_at or r.status_changed_at for r in running)
+
+
+def idle_out(runs: list[Run], now: datetime | None = None) -> dict | None:
+    """For the team page, once the team has been idle for `settings.idle_warn_minutes`: {"minutes": whole minutes with
+    no call, "left": minutes until the team is stopped, rounded up}. None before that and while the clock does not
+    run. Counted on the server, so the page's own clock does not matter."""
+    since = idle_clock(runs)
+    if since is None:
+        return None
+    idle_s = ((now or datetime.now(timezone.utc)) - since).total_seconds()
+    if idle_s < settings.idle_warn_minutes * 60:
+        return None
+    return {"minutes": int(idle_s // 60), "left": max(0, -int(-(settings.idle_minutes * 60 - idle_s) // 60))}
+
+
+async def still_here(db: AsyncSession, team: Team) -> dict:
+    """The owner answered "Are you still there?": the team's idle clock starts again."""
+    ids = [r.id for r in await members(db, team.id) if r.status == Status.running.value]
+    await db.rollback()
+    now = datetime.now(timezone.utc)
+    for rid in ids:
+        run = await db.get(Run, rid, with_for_update=True, populate_existing=True)
+        if run is not None and run.status == Status.running.value:
+            run.last_activity_at = now
+    await db.commit()
+    return {"ok": True}
+
+
 # -- GPU (docs/superpowers/specs/2026-12-19-team-gpu-and-layouts-design.md G1-G6) -------------------
 
 GPU_NONE_FREE = "asked for a GPU, but none is free right now. It runs without one."
@@ -651,7 +699,7 @@ async def gpu_status(db: AsyncSession, team_id: uuid.UUID) -> dict:
 # -- start and stop --------------------------------------------------------------------------------
 
 
-async def _stop_runs(db: AsyncSession, hub, user_id: uuid.UUID, run_ids: list[uuid.UUID]) -> None:
+async def _stop_runs(db: AsyncSession, hub, user_id: uuid.UUID, run_ids: list[uuid.UUID], reason: str = "user") -> None:
     """Stop each run that is still live, in the order given. Best effort: one that cannot be stopped is skipped."""
     for rid in run_ids:
         status = await db.scalar(select(Run.status).where(Run.id == rid).execution_options(populate_existing=True))
@@ -659,7 +707,7 @@ async def _stop_runs(db: AsyncSession, hub, user_id: uuid.UUID, run_ids: list[uu
             continue
         user = await db.get(User, user_id)
         try:
-            await runs_api.stop_run(str(rid), user=user, db=db, hub=hub)
+            await runs_api.stop_run_as(str(rid), user, db, hub, reason)
         except HTTPException as e:
             await db.rollback()
             log.warning("team: could not stop run %s: %s", rid, e.detail)
@@ -819,12 +867,13 @@ async def post_owner_message(
     return {"ok": True, "to": channel_name(ch), "members": [r.team_label for r in running]}
 
 
-async def stop_team(db: AsyncSession, hub, user_id: uuid.UUID, team_id: uuid.UUID) -> dict:
-    """Stop the workers first, then the Lead, whose stop keeps the shared folder in its outputs."""
+async def stop_team(db: AsyncSession, hub, user_id: uuid.UUID, team_id: uuid.UUID, reason: str = "user") -> dict:
+    """Stop the workers first, then the Lead, whose stop keeps the shared folder in its outputs. `reason` is recorded
+    on each computer: "user" for the owner's Stop, "idle" for the idle stop."""
     runs = await members(db, team_id)
     order = [r.id for r in runs if r.team_role != "lead"] + [r.id for r in runs if r.team_role == "lead"]
     await db.commit()
-    await _stop_runs(db, hub, user_id, order)
+    await _stop_runs(db, hub, user_id, order, reason)
     team = await db.get(Team, team_id, populate_existing=True)
     if team.stopped_at is None:
         team.stopped_at = datetime.now(timezone.utc)
@@ -1408,6 +1457,8 @@ async def feed(db: AsyncSession, team: Team) -> dict:
         "setup": team_autostart.setup(team.layout),  # {"auto_start", "models"} (2026-12-21-team-autostart-design.md)
         "seats": {"used": len(runs), "max": seats},
         "gpu": await gpu_status(db, team.id),
+        # {"minutes", "left"} once nothing happened for idle_warn_minutes: the page asks "Are you still there?". Else None.
+        "idle": idle_out(runs) if team.stopped_at is None else None,
         "members": [
             {
                 "label": r.team_label, "role": r.team_role, "run_id": str(r.id), "status": r.status,

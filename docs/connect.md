@@ -53,6 +53,8 @@ also one you typed under that name yourself. When such a token has run out or wa
 | VS Code | Install link, or `code --add-mcp '{"name":"scrutifai","type":"http","url":"<site>/mcp"}'` | when the server starts |
 | Windsurf (before it became Devin Desktop) | `~/.codeium/windsurf/mcp_config.json` `{"mcpServers":{"scrutifai":{"serverUrl":"<site>/mcp"}}}` | when asked |
 | opencode | `~/.config/opencode/opencode.json` `{"mcp":{"servers":{"scrutifai":{"type":"remote","url":"<site>/mcp"}}}}` | `opencode mcp auth scrutifai` |
+| Grok Build | `grok mcp add --transport http scrutifai <site>/mcp` | on first use, or `/mcps`, pick scrutifai, press `i` |
+| Muse Code | `muse mcp add scrutifai --url <site>/mcp` | `muse mcp login scrutifai` |
 | Any MCP client | `{"mcpServers":{"scrutifai":{"url":"<site>/mcp","headers":{"Authorization":"Bearer scr_…"}}}}` | token |
 | REST API | `curl -X POST <site>/v1/computers -H "Authorization: Bearer scr_…"` (`docs/api.md`) | token |
 

@@ -111,7 +111,7 @@ def test_lifetime_of_a_free_computer(monkeypatch):
 
 def test_idle_stop_is_off_unless_set():
     # The open edition's default; the hosted service turns it on (deploy/cloud/install.sh).
-    assert settings.external_idle_stop is False and settings.idle_minutes == 15
+    assert settings.external_idle_stop is False and (settings.idle_warn_minutes, settings.idle_minutes) == (30, 60)
 
 
 # -- kill switch -------------------------------------------------------------------------------------

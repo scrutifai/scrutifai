@@ -40,6 +40,10 @@
 //   - The update check reads opencode's GLOBAL config, which is an empty folder for a member, so `autoupdate: false`
 //     in this file is not what stops it: OPENCODE_DISABLE_AUTOUPDATE=1 is. OPENCODE_DISABLE_LSP_DOWNLOAD=1 stops the
 //     download of a language server when a member opens a code file.
+//   - In the background of every start it installs @opencode-ai/plugin from registry.npmjs.org with an npm built into it.
+//     On 2026-12-29 working out that package's versions never ended: the process stayed at 100% CPU and did nothing more
+//     about 15 seconds after its start (seen on 1.18.35, 1.19.4, 1.19.5 and 1.19.6, Linux and Windows, with no ScrutifAI
+//     setting at all). With npm_config_offline=true the install fails at once and the run goes on. A member uses no plugin.
 // NOT proven here: what a real session sends. The request list of a first real run is the check (owner, MP1 to MP4).
 //
 // One config file per member in the team's private folder. It holds no secret: the API key and the member's ScrutifAI
@@ -243,6 +247,7 @@ export const opencode: Harness = {
         OPENCODE_DISABLE_CLAUDE_CODE: '1',
         OPENCODE_DISABLE_AUTOUPDATE: '1',
         OPENCODE_DISABLE_LSP_DOWNLOAD: '1',
+        npm_config_offline: 'true', // no plugin install from npm (see the top of this file)
         ...(def.builtin ? {} : { OPENCODE_DISABLE_MODELS_FETCH: '1' }),
         OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission }),
         [AUTH_ENV]: `Bearer ${m.token}`, ...(entry.apiKey ? { [KEY_ENV]: entry.apiKey } : {}),

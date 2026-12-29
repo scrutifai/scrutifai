@@ -5,7 +5,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
-from worker.reaper import reap_once
+from worker.reaper import reap_once, stop_idle_teams
 
 log = logging.getLogger("worker.main")
 
@@ -14,8 +14,8 @@ INTERVAL_SECONDS = 30
 
 async def _teams(db, hub, now: datetime) -> None:
     """Team saving (api/team_continue.py, the open edition): before the reaper looks at single computers, a team whose
-    computers are all gone is marked stopped and an idle team is stopped as a whole. Then a team that has been stopped
-    for longer than the keep days loses its kept files. Never raises."""
+    computers are all gone is marked stopped. Then a team that has been stopped for longer than the keep days loses its
+    kept files. Never raises."""
     try:
         from api import team_continue  # imports the API's modules
 
@@ -30,6 +30,18 @@ async def _teams(db, hub, now: datetime) -> None:
         await db.rollback()
 
 
+async def _idle_teams(db, hub, now: datetime) -> None:
+    """The idle stop (worker/reaper.py `stop_idle_teams`, both editions): a team in which nothing happened for
+    SCRUTIFAI_IDLE_MINUTES is stopped as a whole. Never raises."""
+    try:
+        done = await stop_idle_teams(db, hub, now)
+        if done:
+            log.info("idle teams stopped: %s", done)
+    except Exception:  # noqa: BLE001
+        log.exception("idle team stop failed")
+        await db.rollback()
+
+
 async def reaper_loop(session_factory, hub, interval: float = INTERVAL_SECONDS) -> None:
     """Sweep forever with a fresh session per sweep. Survives exceptions, stops on cancellation."""
     while True:
@@ -37,6 +49,7 @@ async def reaper_loop(session_factory, hub, interval: float = INTERVAL_SECONDS) 
         try:
             async with session_factory() as db:
                 await _teams(db, hub, now)
+                await _idle_teams(db, hub, now)
                 done = await reap_once(db, hub, now)
             if done:
                 log.info("reaped %d run(s): %s", len(done), done)

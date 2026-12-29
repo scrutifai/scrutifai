@@ -7,6 +7,9 @@ export interface Speaker {
   speak(text: string, member: string): Promise<void>
   /** Stops at once. */
   stop(): void
+  /** Silence at once, to go on from there with `resume`. False when this voice cannot do it. */
+  pause?(): boolean
+  resume?(): void
   readonly speaking: boolean
 }
 

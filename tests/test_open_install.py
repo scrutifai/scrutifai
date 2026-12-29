@@ -172,6 +172,15 @@ def test_the_server_image_carries_what_the_api_reads_from_the_repo():
         assert f"!{folder}" in allowed
 
 
+def test_the_server_image_carries_the_files_of_voice_mode():
+    """Voice mode listens and speaks in the browser with files of this install's own server, so no voice leaves the PC."""
+    allowed = (OPEN / "Dockerfile.server.dockerignore").read_text(encoding="utf-8").split()
+    assert "!deploy/open/voice_files.py" in allowed
+    assert "python voice_files.py voice-files.json /voice-files" in DOCKERFILE
+    assert "COPY --from=voice /voice-files web/dist/voice-files" in DOCKERFILE
+    assert "voice-files-server" not in DOCKERFILE and "VITE_LISTENER" not in DOCKERFILE  # the hosted service's
+
+
 def test_the_server_image_does_not_run_as_root():
     assert re.search(r"^USER scrutifai$", DOCKERFILE, re.M)
     assert SERVICES["host-agent"]["user"] == "0:0"  # only the part that holds Docker's control socket
@@ -203,8 +212,24 @@ def test_the_team_saving_settings_reach_the_services_that_read_them():
     assert _env("host-agent")["SCRUTIFAI_MIN_FREE_GB"] == "${SCRUTIFAI_MIN_FREE_GB:-5}"
     example = (OPEN / ".env.example").read_text(encoding="utf-8")
     for line in ("# SCRUTIFAI_KEEP_DAYS=14", "# SCRUTIFAI_MIN_FREE_GB=5", "# SCRUTIFAI_EXTERNAL_IDLE_STOP=false",
-                 "# SCRUTIFAI_IDLE_MINUTES=15"):
+                 "# SCRUTIFAI_IDLE_MINUTES=60"):
         assert re.search(rf"^{re.escape(line)}$", example, re.M), line
+
+
+def test_the_community_list_setting_reaches_the_server_and_an_empty_value_turns_the_list_off():
+    """Only the API reads the community list (api/community_packs.py), so only the server gets the setting. An empty
+    value in the .env file turns the list off, so it must reach the server as empty: the default is for a missing
+    line only ("-"). With ":-" Compose would put the default back in place of the empty value."""
+    from core.settings import Settings
+
+    default = Settings.model_fields["community_packs_url"].default
+    assert default == "https://raw.githubusercontent.com/scrutifai/packs/main/index.json"
+    assert _env("server")["SCRUTIFAI_COMMUNITY_PACKS_URL"] == f"${{SCRUTIFAI_COMMUNITY_PACKS_URL-{default}}}"
+    for service in ("worker", "host-agent", "egress"):
+        assert "SCRUTIFAI_COMMUNITY_PACKS_URL" not in _env(service), service
+    example = (OPEN / ".env.example").read_text(encoding="utf-8")
+    assert re.search(rf"^# SCRUTIFAI_COMMUNITY_PACKS_URL={re.escape(default)}$", example, re.M)
+    assert re.search(r"^# .*empty value turns the list off.*\n# SCRUTIFAI_COMMUNITY_PACKS_URL=", example, re.M)  # one line says how
 
 
 def test_the_host_agent_can_read_the_free_space_of_the_pcs_own_drive():

@@ -33,8 +33,9 @@ MCP tools. The user watches every computer live in the browser and can chat with
 - Post the result with `send_message` and ask what to change.
 - Call `stop_computer` only when the user says they are done, or when a tool says the computer has stopped. The files in
   `/home/agent/output` come back with download links and `curl` lines; save them in the user's folder if they want.
-- On ScrutifAI's servers, a computer that gets no calls for a while stops on its own, and its results are saved first. On
-  the user's own PC it runs until it is stopped, unless the user turned the idle stop on.
+- On ScrutifAI's servers, a team with no calls on any of its computers for 60 minutes stops on its own, as a whole, and
+  its results are saved first. A computer that waits while a teammate works is not stopped. On the user's own PC a team
+  runs until it is stopped, unless the user turned the idle stop on.
 
 ## Safety
 

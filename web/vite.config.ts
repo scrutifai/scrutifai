@@ -27,6 +27,8 @@ export default defineConfig({
       '/teams': { target, bypass: page },
       '/files': { target, bypass: page },
       '/me': { target, bypass: page },
+      // The community list for the Community page (api/routes/community_packs.py). No page: /community is the page.
+      '/community-packs': { target },
       // The open edition's requests to the user's own PC (api/routes/local.py). No pages.
       '/local': { target },
       // The open edition's sign-in link and sign-out (api/routes/local_signin.py). Not pages.

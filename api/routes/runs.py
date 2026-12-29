@@ -689,21 +689,27 @@ async def hand_back(
 async def stop_run(
     run_id: str, user: User = Depends(current_user), db: AsyncSession = Depends(get_db), hub=Depends(get_hub)
 ):
+    return await stop_run_as(run_id, user, db, hub, "user")
+
+
+async def stop_run_as(run_id: str, user: User, db: AsyncSession, hub, reason: str) -> dict:
+    """Stop the user's run and record why: "user" for their own Stop, "idle" when an idle team is stopped as a whole
+    (worker/reaper.py `stop_idle_teams`)."""
     run = await _control_run(db, user, run_id)
     _require(run, Status.queued, Status.starting, Status.running, Status.user_control, Status.credit_hold, Status.saving)
     if run.status == Status.queued.value:
-        await _set_status(db, run, Status.failed, "user")  # no host has it yet
+        await _set_status(db, run, Status.failed, reason)  # no host has it yet
         return {"id": str(run.id), "status": run.status}
     if run.status == Status.starting.value:
         # Nothing to hand over yet: fail it now (the user's next run can start), then stop the host's copy.
-        await _set_status(db, run, Status.failed, "user")
-        error = await _send(db, hub, run, StopRun(req_id=_req(), run_id=str(run.id), reason="user"))
+        await _set_status(db, run, Status.failed, reason)
+        error = await _send(db, hub, run, StopRun(req_id=_req(), run_id=str(run.id), reason=reason))
         await db.commit()
         if error is not None:
             log.warning("run %s: best-effort StopRun of a starting run failed: %s", run.id, error)
         return {"id": str(run.id), "status": run.status}
-    await _set_status(db, run, Status.finishing, "user")
-    error = await _send(db, hub, run, StopRun(req_id=_req(), run_id=str(run.id), reason="user"))
+    await _set_status(db, run, Status.finishing, reason)
+    error = await _send(db, hub, run, StopRun(req_id=_req(), run_id=str(run.id), reason=reason))
     await db.commit()
     if error is not None:
         # Left in finishing: the next Hello resends it, else the reaper fails it after 10 minutes.

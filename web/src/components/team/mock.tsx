@@ -203,7 +203,9 @@ const FILES: TeamFiles = {
 
 export function mockSource(kind: string): TeamSource {
   let feed = kind === 'lead' ? leadFeed() : kind === 'stopped' ? stoppedFeed() : kind === 'tree' ? treeFeed() : fullFeed()
+  if (kind === 'idle') feed = { ...feed, idle: { minutes: 31, left: 29 } } // ?mock=idle: "Are you still there?"
   let n = 100
+  let answers = 0
   // Dev only: window.__teamMock.post('L1', '#L1', 'text', ['a.blend']) adds a message, as an agent would; the page
   // sees it at its next poll.
   ;(window as unknown as { __teamMock?: unknown }).__teamMock = {
@@ -218,9 +220,21 @@ export function mockSource(kind: string): TeamSource {
     results: async () => (feed.stopped_at ? RESULTS : { ...RESULTS, source: 'live', zip_url: null }),
     outputs: async (label) => ({ label, saving: false, files: OUTPUTS[label] ?? [] }),
     link: async () => '#',
-    async send(target, text) {
+    async send(target, text, _channel, voice) {
       n += 1
       feed = { ...feed, messages: [...feed.messages, msg(`o${n}`, 20, 'owner', target ? target.label : '#team', text)] }
+      // Said in voice mode: the Lead (or that computer) answers, so listening, reading and talking over it can be tried.
+      if (!voice) return
+      const label = target?.label ?? 'Lead'
+      const replies = [
+        `I heard: ${text.replace(/[.!?]+$/, '')}. I will plan the work first and share it with the team. Then W1 collects the facts, W2 checks them, and I put the result in one short document. Talk over me at any moment and I will be quiet and listen.`,
+        `Understood: ${text.replace(/[.!?]+$/, '')}. I am changing the plan now and I will tell the others.`,
+      ]
+      const reply = replies[answers++ % 2]
+      setTimeout(() => {
+        n += 1
+        feed = { ...feed, messages: [...feed.messages, msg(`r${n}`, 21, label, target ? 'owner' : '#team', reply)] }
+      }, 700)
     },
     async accept() {
       await new Promise((r) => setTimeout(r, 1200))
@@ -229,6 +243,9 @@ export function mockSource(kind: string): TeamSource {
     },
     async stop() {
       feed = stoppedFeed()
+    },
+    async stillHere() {
+      feed = { ...feed, idle: null }
     },
     async saveSetup(body) {
       const { models, ...layout } = body.layout

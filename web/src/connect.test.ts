@@ -42,7 +42,7 @@ test('the one command is npx scrutifai', () => {
 test('every tool the plan names has a tab, Any MCP client first', () => {
   assert.deepEqual(
     TOOLS.map((x) => x.id),
-    ['any', 'claude-code', 'claude-desktop', 'chatgpt', 'codex', 'gemini', 'cursor', 'vscode', 'windsurf', 'opencode', 'api'],
+    ['any', 'claude-code', 'claude-desktop', 'chatgpt', 'codex', 'gemini', 'cursor', 'vscode', 'windsurf', 'opencode', 'grok', 'muse', 'api'],
   )
   assert.equal(isTool('codex'), true)
   assert.equal(isTool('nope'), false)
@@ -137,6 +137,22 @@ test('VS Code: an install link and the code --add-mcp command', () => {
   const server = { name: 'scrutifai', type: 'http', url: M }
   assert.equal(s.copy, `code --add-mcp '${JSON.stringify(server)}'`)
   assert.equal(s.link?.href, vscodeLink(server))
+})
+
+// The lines each tool's own help gives (grok 2.0.25 `grok mcp add --help`, Muse Code 1.5.5 `muse mcp --help`).
+test('Grok Build and Muse Code: their own add commands', () => {
+  const g = setupFor('grok', { mcpUrl: M, apiUrl: A })
+  assert.equal(g.copy, `grok mcp add --transport http scrutifai ${M}`)
+  assert.deepEqual(g.steps.slice(0, 2), ['Run this once in a terminal.', 'Start Grok and type /mcps to sign in.'])
+  const gt = setupFor('grok', { mcpUrl: M, apiUrl: A, token: T })
+  assert.equal(gt.copy, `grok mcp add --transport http scrutifai ${M} --header "Authorization: Bearer ${T}"`)
+  assert.equal(gt.steps[1], 'Start Grok and type /mcps to check that scrutifai is connected.')
+  const m = setupFor('muse', { mcpUrl: M, apiUrl: A })
+  assert.equal(m.copy, `muse mcp add scrutifai --url ${M}\nmuse mcp login scrutifai`)
+  assert.equal(m.steps[0], 'Run these two lines in a terminal. The second opens your browser to sign in.')
+  const mt = setupFor('muse', { mcpUrl: M, apiUrl: A, token: T })
+  assert.equal(mt.copy, `muse mcp add scrutifai --url ${M} -H "Authorization: Bearer ${T}"`)
+  assert.equal(mt.steps[0], 'Run this once in a terminal.')
 })
 
 test('Windsurf and opencode: their config file blocks', () => {
@@ -267,7 +283,7 @@ test('Home and Connect take the command and its sentence from the edition', () =
 
 // Easy-start round, W2: away from the user's own PC each tool's tab starts with one line for that tool.
 test('a tool the command knows gets one line: npx scrutifai connect --tool <id>', () => {
-  assert.deepEqual(COMMAND_TOOLS, ['claude-code', 'codex', 'gemini', 'cursor', 'vscode', 'windsurf', 'opencode'])
+  assert.deepEqual(COMMAND_TOOLS, ['claude-code', 'codex', 'gemini', 'cursor', 'vscode', 'windsurf', 'opencode', 'grok', 'muse'])
   for (const id of COMMAND_TOOLS) assert.equal(toolCommand(id), `npx scrutifai connect --tool ${id}`)
   assert.equal(toolCommand('claude-code'), 'npx scrutifai connect --tool claude-code')
   // set up on a web page or with a token: no line

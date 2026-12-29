@@ -6,6 +6,8 @@ import {
   BASIC_CARD,
   BASIC_SAYS,
   BUILDING_NOW,
+  COMMUNITY_HEAD,
+  COMMUNITY_LEAVES,
   KEEP,
   LONG_NOTE,
   POLL_MS,
@@ -14,8 +16,11 @@ import {
   STATUS_KIND,
   askPrograms,
   cardDismissed,
+  communityPrograms,
   dismissCard,
   groupsOf,
+  leavesCommunity,
+  ownPrograms,
   picksOf,
   reasonLine,
   recommendedNames,
@@ -101,7 +106,7 @@ test('statusOf reads the PC\'s answer and drops anything that is not a program',
   assert.deepEqual(s.programs.map((p) => p.id), ['blender', 'freecad', 'gimp', 'inkscape'])
   assert.deepEqual(s.programs[0], {
     id: 'blender', name: 'Blender', summary: 'Blender does things.', category: '3D, rendering and BIM', sizeMb: 1400,
-    recommended: true, tested: true, chosen: true, installed: true, failed: false,
+    recommended: true, tested: true, chosen: true, installed: true, failed: false, community: false, author: '',
   })
   assert.equal(s.programs[1].tested, false)
   assert.equal(s.programs[2].failed, true)
@@ -113,7 +118,7 @@ test('statusOf reads the PC\'s answer and drops anything that is not a program',
     packs: [null, 7, { id: 'x' }, { id: '../x', name: 'X' }, { id: 'gimp', name: '  ' }, { id: 'ok', name: 'Ok', size_mb: 'big', category: 9 }, { id: 'ok', name: 'Again' }],
   })!
   assert.deepEqual([odd.reason, odd.choice, odd.building, odd.recommendedMb], ['', null, null, 0])
-  assert.deepEqual(odd.programs, [{ id: 'ok', name: 'Ok', summary: '', category: 'Other', sizeMb: 0, recommended: false, tested: true, chosen: false, installed: false, failed: false }])
+  assert.deepEqual(odd.programs, [{ id: 'ok', name: 'Ok', summary: '', category: 'Other', sizeMb: 0, recommended: false, tested: true, chosen: false, installed: false, failed: false, community: false, author: '' }])
   // a build under way, with or without a line
   assert.deepEqual(statusOf({ ...RESULT, building: { line: 'Getting Blender, 2 of 8' } })!.building, { line: 'Getting Blender, 2 of 8' })
   assert.deepEqual(statusOf({ ...RESULT, building: {} })!.building, { line: '' })
@@ -124,7 +129,50 @@ test('statusOf reads the PC\'s answer and drops anything that is not a program',
 test('the page takes nothing from the answer but the program list and the choice', () => {
   const s = statusOf({ ...RESULT, image: true, token: 'scr_x', packs: [{ ...PACKS[0], path: 'C:/x', needs: ['a'] }] })!
   assert.deepEqual(Object.keys(s).sort(), ['available', 'building', 'choice', 'programs', 'reason', 'recommendedMb'])
-  assert.deepEqual(Object.keys(s.programs[0]).sort(), ['category', 'chosen', 'failed', 'id', 'installed', 'name', 'recommended', 'sizeMb', 'summary', 'tested'])
+  assert.deepEqual(Object.keys(s.programs[0]).sort(), ['author', 'category', 'chosen', 'community', 'failed', 'id', 'installed', 'name', 'recommended', 'sizeMb', 'summary', 'tested'])
+})
+
+// ---- programs from the community list (community.ts, pages/Community.tsx) ---------------------------------------------
+
+// As the PC sends a program it downloaded from the community list: in the same list, marked, with who made it.
+const TASK = pack('taskwarrior', 'Taskwarrior', 'Business and planning', { community: true, author: 'some-github-login', tested: false, chosen: true, installed: true })
+const ZIM = pack('zim', 'Zim', 'Writing', { community: true, author: 'zim-maker' })
+const WITH_COMMUNITY = { ...RESULT, choice: 'custom', packs: [...PACKS, TASK, ZIM] }
+
+test('statusOf reads which programs are from the community list and who made them', () => {
+  const s = statusOf(WITH_COMMUNITY)!
+  assert.deepEqual(s.programs.map((p) => [p.id, p.community, p.author]), [
+    ['blender', false, ''], ['freecad', false, ''], ['gimp', false, ''], ['inkscape', false, ''],
+    ['taskwarrior', true, 'some-github-login'], ['zim', true, 'zim-maker'],
+  ])
+  // only `true` marks one, and the author is a plain name of 39 characters at most or nothing
+  const odd = (more: Record<string, unknown>) => statusOf({ ...RESULT, packs: [pack('x', 'X', 'C', more)] })!.programs[0]
+  for (const community of ['yes', 1, null, undefined, false]) assert.equal(odd({ community }).community, false)
+  assert.equal(odd({ community: true, author: 'a'.repeat(39) }).author, 'a'.repeat(39))
+  for (const author of ['a'.repeat(40), 'two words', '<b>x</b>', '-dash', 'line\nbreak', '', 7, null, undefined]) assert.equal(odd({ community: true, author }).author, '', String(author))
+})
+
+test('community programs are apart from ScrutifAI\'s own, and stay part of what is ticked and sent', () => {
+  const s = statusOf(WITH_COMMUNITY)!
+  assert.deepEqual(ownPrograms(s.programs).map((p) => p.id), ['blender', 'freecad', 'gimp', 'inkscape'])
+  assert.deepEqual(communityPrograms(s.programs).map((p) => p.id), ['taskwarrior', 'zim'])
+  // Recommended lists ScrutifAI's own programs only
+  assert.deepEqual(recommendedNames(s.programs), ['Blender', 'GIMP'])
+  // the installed community program is ticked when the list opens, so Save sends it with the others
+  assert.deepEqual(picksOf(s), ['blender', 'gimp', 'taskwarrior'])
+  assert.deepEqual(setPayload('custom', picksOf(s)), { apps: ['blender', 'gimp', 'taskwarrior'] })
+})
+
+test('leavesCommunity: Recommended and Basic would take an installed community program away, Pick my own would not', () => {
+  const s = statusOf(WITH_COMMUNITY)!
+  assert.equal(leavesCommunity(s, 'recommended'), true)
+  assert.equal(leavesCommunity(s, 'basic'), true)
+  assert.equal(leavesCommunity(s, 'custom'), false)
+  // nothing from the community is chosen or installed: nothing to say
+  assert.equal(leavesCommunity(statusOf({ ...RESULT, packs: [...PACKS, ZIM] })!, 'recommended'), false)
+  assert.equal(leavesCommunity(statusOf(RESULT)!, 'basic'), false)
+  // installed but no longer chosen still counts until the next set-up
+  assert.equal(leavesCommunity(statusOf({ ...RESULT, packs: [{ ...TASK, chosen: false }] })!, 'basic'), true)
 })
 
 test('sizeText: a size for people, as the command line writes it, and nothing for a size that was not measured', () => {
@@ -344,6 +392,24 @@ test('the page asks the PC on load, follows a build that is under way, and sends
   assert.match(PAGE, /p\.failed \? /)
 })
 
+test('Pick my own lists community programs under a heading of their own, still ticked, and the page links to the community list', () => {
+  // ScrutifAI's own programs by category, then the community ones under one heading that says nobody checked them
+  assert.match(PAGE, /groupsOf\(ownPrograms\(status\.programs\), query\)/)
+  assert.match(PAGE, /groupsOf\(communityPrograms\(status\.programs\), query\)/)
+  assert.match(PAGE, /community\.length > 0 && \(\s*<div className="pr-panel">\s*<p className="o1-label">\{t\(COMMUNITY_HEAD\)\}<\/p>\s*<ul className="pr-list">\{community\.map\(row\)\}<\/ul>/)
+  assert.equal(COMMUNITY_HEAD, 'Community programs (not checked for safety by ScrutifAI)')
+  // one kind of row for both: the same tick box, so what is ticked is what is sent
+  assert.equal(PAGE.split('type="checkbox"').length - 1, 1)
+  assert.match(PAGE, /checked=\{picks\.includes\(p\.id\)\} disabled=\{busy\} onChange=\{\(\) => tick\(p\.id\)\}/)
+  assert.match(PAGE, /\{p\.community && p\.author && <small>\{t\('by \{author\}', \{ author: p\.author \}\)\}<\/small>\}/)
+  // nothing matches only when neither group has a match
+  assert.match(PAGE, /groups\.length === 0 && community\.length === 0 && /)
+  // Recommended and Basic say that saving takes the community programs away
+  assert.match(PAGE, /\{leavesCommunity\(status, choice\) && <p className="pr-note">\{t\(COMMUNITY_LEAVES\)\}<\/p>\}/)
+  // under the lead: where more programs are
+  assert.match(PAGE, /\{t\('Looking for more\?'\)\} <a href="\/community">\{t\('See the programs made by the community\.'\)\}<\/a>/)
+})
+
 test('the page is only on the user\'s own PC in the open edition: its route, its entry in the bar, and Home\'s card', () => {
   const nav = read('./lib/coreNav.ts')
   assert.match(nav, /\{ to: '\/programs', label: 'Programs' \}/)
@@ -392,6 +458,11 @@ const OWN = [
   'Your computers have the basic programs. Add Blender, GIMP and more.',
   'Choose programs',
   'Do not show this again',
+  'Community programs (not checked for safety by ScrutifAI)',
+  'This choice has no community programs. Saving it takes away the ones you installed.',
+  'by {author}',
+  'Looking for more?',
+  'See the programs made by the community.',
 ]
 const SHARED = ['Basic', 'Try again', 'Asking this PC…', 'That did not work. Try again.', 'Working on this PC…', 'Done.']
 const STRINGS = [...OWN, ...SHARED]
@@ -400,7 +471,7 @@ const SOURCES = [PAGE, CARD, read('./programs.ts'), read('./localAgents.ts'), re
 test('every sentence in the list is on the page, on the card or in the logic files', () => {
   const inSource = (s: string) => SOURCES.some((src) => src.includes(`'${s.replace(/'/g, "\\'")}'`))
   assert.deepEqual(STRINGS.filter((s) => !inSource(s)), [])
-  for (const s of [KEEP, LONG_NOTE, BASIC_SAYS, BUILDING_NOW, BASIC_CARD, REASONS.noList]) assert.ok(OWN.includes(s), s)
+  for (const s of [KEEP, LONG_NOTE, BASIC_SAYS, BUILDING_NOW, BASIC_CARD, REASONS.noList, COMMUNITY_HEAD, COMMUNITY_LEAVES]) assert.ok(OWN.includes(s), s)
 })
 
 test('every sentence the page and the card show through t() is in the list, so it is translated', () => {

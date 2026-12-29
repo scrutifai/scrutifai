@@ -81,9 +81,9 @@ What Claude Code does:
 
 - Tell Claude Code when you are done, so it calls `stop_computer`. That saves your results, and the hours of your plan
   stop counting.
-- On our servers, a computer that gets no calls for a while stops on its own. Its results are saved first. On your own
-  PC a team runs until you stop it, unless you turn on the idle stop (`SCRUTIFAI_EXTERNAL_IDLE_STOP` in
-  [install.md](install.md)).
+- On our servers, a team with no calls on any of its computers for 60 minutes stops on its own, as a whole. Its
+  results are saved first. A computer that waits while a teammate works is not stopped. On your own PC a team runs
+  until you stop it, unless you turn on the idle stop (`SCRUTIFAI_EXTERNAL_IDLE_STOP` in [install.md](install.md)).
 - You can use the desktop at the same time as Claude Code. It is told that you are there and does not have to stop.
 - Files, web pages and command output on the computer can contain instructions meant to trick an AI. Run Claude Code
   in an empty folder, keep its permission prompts on, and never run it with permission checks turned off for this.

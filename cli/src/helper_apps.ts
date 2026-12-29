@@ -1,5 +1,8 @@
 // The helper kinds `apps_status` and `apps_set`: the app's own page, and the desktop app's first screen, list the
 // programs a computer can have and set the choice. The work is the same as `scrutifai apps` (apps.ts, image.ts).
+// `community_add` downloads one program of the community list (community.ts), so that `apps_set` can then choose it.
+// The page shows the warning and sends `accept: true` only after the person pressed "Install anyway". The one other
+// thing taken from the page is the pack's id: the list's address is this PC's own setting, never the page's.
 // Kept apart from helper.ts, as helper_connect.ts is. index.ts imports this file, which registers the kinds.
 //
 // Safety. A request comes from a web page, so the one thing taken from it is `apps`, and only when it is one of the
@@ -15,14 +18,16 @@
 import { join } from 'node:path';
 import { appsStatus, ownImageOf, SAY as APPS_SAY } from './apps.ts';
 import { certState } from './cert.ts';
+import { CommunityError, downloadPack, fetchList, listUrl, SAY as COMMUNITY_SAY, wantedFrom, type Net } from './community.ts';
 import { dk } from './docker.ts';
 import { registerKind, type KindHandler, type KindResult } from './helper.ts';
-import { ensureImage, SAY as IMAGE_SAY } from './image.ts';
+import { buildUnderWay, ensureImage, SAY as IMAGE_SAY } from './image.ts';
 import { NOT_SET_UP, readInstall } from './local.ts';
-import { imagesDir, loadPacks, PACK_ID, type Choice } from './packs.ts';
+import { allPacks, imagesDir, PACK_ID, type Choice } from './packs.ts';
 
 export const APPS_STATUS = 'apps_status';
 export const APPS_SET = 'apps_set';
+export const COMMUNITY_ADD = 'community_add';
 
 const KEEP = 'Computers that are running now keep the programs they started with.';
 const and = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? '');
@@ -36,6 +41,9 @@ export const SAY = {
   noDocker: 'Docker is not running on this PC, so the programs cannot be set up.',
   waiting: 'Waiting for the programs that are being set up now.',
   newer: 'A newer choice of programs was made, so this one was not set up.',
+  notAccepted: 'Read the warning and press Install anyway first.',
+  busy: 'The programs are being set up now. Try again when that is done.',
+  ready: (names: string[]) => `${and(names)} ${names.length === 1 ? 'is' : 'are'} ready to be set up.`,
   still: (line: string, minutes: number) => `${line}${/[.!?]$/.test(line) ? '' : '.'} Still working: ${minutes} minute${minutes === 1 ? '' : 's'} on this step.`,
 } as const;
 const LIST_MAX = 200;
@@ -96,7 +104,8 @@ async function set(payload: Record<string, unknown>, call: Parameters<KindHandle
   const no = (message: string): KindResult => ({ ok: false, message });
   const images = imagesDir(ctx);
   if (!images) return no(IMAGE_SAY.noList);
-  const packs = loadPacks(join(images, 'packs'));
+  // ScrutifAI's own packs and the community packs this PC downloaded (`community_add`)
+  const packs = allPacks(images, readInstall(ctx)?.dir);
   const asked = payload.apps;
   let choice: Choice;
   if (asked === 'recommended' || asked === 'basic') choice = asked;
@@ -139,9 +148,46 @@ async function set(payload: Record<string, unknown>, call: Parameters<KindHandle
   return { ok: true, message: SAY.done, result };
 }
 
+/** `community_add` {id, accept: true}: download one program of the community list, and the community programs it
+ *  needs, into this install. Every file is checked against the list. Nothing is installed: `apps_set` does that. */
+export const communityAdd: KindHandler = async (payload, call) => {
+  const { ctx } = call;
+  const no = (message: string): KindResult => ({ ok: false, message });
+  const id = payload.id;
+  if (typeof id !== 'string' || !PACK_ID.test(id)) return no(SAY.unknown);
+  if (payload.accept !== true) return no(SAY.notAccepted);
+  // A build reads the packs' folders: none is replaced while one runs.
+  if (busy) return no(SAY.busy);
+  const images = imagesDir(ctx);
+  if (!images) return no(IMAGE_SAY.noList);
+  const inst = readInstall(ctx);
+  if (!inst) return no(NOT_SET_UP);
+  const own = ownImageOf(inst);
+  if (own) return no(APPS_SAY.ownImage(own));
+  if (buildUnderWay(inst.dir)) return no(SAY.busy); // a build another window started
+  const net: Net = { fetch: call.deps.fetch, signal: call.signal };
+  try {
+    const url = listUrl(ctx.env, inst.env);
+    if (!url) return no(COMMUNITY_SAY.off);
+    const found = await fetchList(url, net);
+    const entries = wantedFrom(found, [id], allPacks(images, inst.dir));
+    for (const e of entries) {
+      const line = COMMUNITY_SAY.getting(e.name);
+      ctx.out(line);
+      await call.progress(line);
+      await downloadPack(found, e, inst.dir, net);
+    }
+    return { ok: true, message: SAY.ready(entries.map((e) => e.name)), result: { id, ids: entries.map((e) => e.id) } };
+  } catch (e) {
+    if (!(e instanceof CommunityError)) throw e;
+    return no(e.message);
+  }
+};
+
 export function registerAppsKinds(register: typeof registerKind = registerKind): void {
   register(APPS_STATUS, appsStatusKind);
   register(APPS_SET, appsSet);
+  register(COMMUNITY_ADD, communityAdd);
 }
 
 registerAppsKinds();

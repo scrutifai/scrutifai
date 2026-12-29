@@ -21,6 +21,7 @@ import Results from '../components/team/Results'
 import ScreenCard from '../components/team/ScreenCard'
 import SetupPanel from '../components/team/SetupPanel'
 import StartAgain from '../components/team/StartAgain'
+import StillThere from '../components/team/StillThere'
 import { VoiceBar, VoiceRing, type VoiceShown } from '../components/team/VoiceMode'
 import { realSource, type TeamSource } from '../components/team/source'
 import { reposLine } from '../github.ts'
@@ -104,6 +105,10 @@ export default function TeamView({ id }: { id: string }) {
   const [overview, setOverview] = useState(false) // a tree team's Overview instead of Focus (L15)
   const [voice, setVoice] = useState<VoiceShown | null>(null) // voice mode on: its ring and bar go on the big screen
   const [againNote, setAgainNote] = useState<string | null>(null) // after Start again: this PC's line about the agents
+  const voiceNow = useRef(voice)
+  useEffect(() => {
+    voiceNow.current = voice
+  })
   // The owner's chosen chat width, kept as chosen; a narrower window only shrinks what is shown (chatW below).
   const [pref, setPref] = useState(() => storedChatWidth(readWidth(), Infinity))
   const [win, setWin] = useState(() => window.innerWidth)
@@ -151,7 +156,9 @@ export default function TeamView({ id }: { id: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setView((v) => ({ ...v, open: false }))
+      if (e.key !== 'Escape') return
+      if (voiceNow.current) return voiceNow.current.onOff() // first the voice chat, then the panel
+      setView((v) => ({ ...v, open: false }))
     }
     const onResize = () => setWin(window.innerWidth)
     window.addEventListener('keydown', onKey)
@@ -215,9 +222,19 @@ export default function TeamView({ id }: { id: string }) {
     return out.started ?? []
   }
 
+  async function stopNow() {
+    await source!.stop().catch(() => undefined)
+    load()
+  }
+
   async function stopTeam() {
     if (!window.confirm(t('Stop the whole team? Every computer stops and its files are saved.'))) return
-    await source!.stop().catch(() => undefined)
+    await stopNow()
+  }
+
+  // The answer to "Are you still there?": the team's idle clock starts again, and the next read has no `idle`.
+  async function stillHere() {
+    await source!.stillHere().catch(() => undefined)
     load()
   }
 
@@ -404,6 +421,7 @@ export default function TeamView({ id }: { id: string }) {
         )}
       </div>
       {!stopped && <MessageFlight messages={feed.messages} members={members} overview={tree && overview} />}
+      {!stopped && feed.idle && <StillThere idle={feed.idle} onStay={stillHere} onStop={stopNow} />}
     </div>
   )
 }

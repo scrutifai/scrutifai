@@ -349,7 +349,59 @@ const opencode: Target = {
   },
 };
 
-export const TARGETS: Target[] = [claudeCode, claudeDesktop, codex, gemini, cursor, vscode, windsurf, opencode];
+// Grok Build (xAI) and Muse Code (Meta). Each entry is the one the tool's own `mcp add` wrote on the build PC on
+// 2026-12-28 (grok 2.0.25, Muse Code 1.5.5), so the file is written here and the tool's command need not be on PATH.
+function grokHome(ctx: Ctx): string { return ctx.env.GROK_HOME || join(ctx.home, '.grok'); }
+
+const grok: Target = {
+  id: 'grok',
+  name: 'Grok Build',
+  detect: (ctx) => Boolean(ctx.which('grok')) || existsSync(grokHome(ctx)),
+  plan(ctx, s) {
+    const path = join(grokHome(ctx), 'config.toml');
+    const useToken = s.withToken && s.token;
+    const name = nameOf(s);
+    let block = `[mcp_servers.${name}]\nurl = ${toml(s.url)}\nenabled = true\n`;
+    if (useToken) block += `\n[mcp_servers.${name}.headers]\nAuthorization = ${toml(`Bearer ${s.token}`)}\n`;
+    const next = upsertTomlTables(readOrNull(path, s), `mcp_servers.${name}`, block);
+    const steps: Step[] = next === null
+      ? [{ kind: 'manual', text: `${path} sets mcp_servers.${name} in a form we do not edit. Replace it with:\n${block}` }]
+      : [{ kind: 'file', path, content: next, summary: `add [mcp_servers.${name}] to ${path}` }];
+    if (!useToken) {
+      steps.push({ kind: 'note', text: `The first time, Grok asks you to sign in to ScrutifAI in your browser. If it does not: type /mcps in Grok, pick ${name} and press i.`,
+        short: `It asks you to sign in the first time. If it does not: type /mcps in it, pick ${name} and press i.` });
+    }
+    return steps;
+  },
+};
+
+function museSettings(ctx: Ctx): string { return join(ctx.env.XDG_CONFIG_HOME || join(ctx.home, '.config'), 'muse', 'settings.json'); }
+
+const muse: Target = {
+  id: 'muse',
+  name: 'Muse Code',
+  detect: (ctx) => Boolean(ctx.which('muse')) || existsSync(dirname(museSettings(ctx))),
+  plan(ctx, s) {
+    const path = museSettings(ctx);
+    const useToken = s.withToken && s.token;
+    const name = nameOf(s);
+    const entry: Record<string, unknown> = { type: 'streamable-http', url: s.url };
+    if (useToken) entry.headers = bearer(s);
+    const byHand = `Run: muse mcp add ${name} --url ${s.url}` + (useToken ? ' -H "Authorization: Bearer <token>"' : `\nThen sign in once: muse mcp login ${name}`);
+    let step: Step;
+    try {
+      // Muse Code refuses a settings file without schema_version, so a new file starts with it.
+      step = { kind: 'file', path, content: mergeJsonServer(readOrNull(path, s) ?? '{"schema_version": 1}', ['mcpServers'], name, entry), summary: `add "${name}" to ${path}` };
+    } catch (e) {
+      return [{ kind: 'manual', text: `${path} could not be read safely (${(e as Error).message}). ${byHand}` }];
+    }
+    const steps: Step[] = [step];
+    if (!useToken) steps.push({ kind: 'note', text: `Then sign in once: muse mcp login ${name}`, short: `Then sign in once: muse mcp login ${name}` });
+    return steps;
+  },
+};
+
+export const TARGETS: Target[] = [claudeCode, claudeDesktop, codex, gemini, cursor, vscode, windsurf, opencode, grok, muse];
 
 export function shellArg(a: string): string {
   return /^[\w@%+=:,./-]+$/.test(a) ? a : `"${a.replace(/(["\\$`])/g, '\\$1')}"`;

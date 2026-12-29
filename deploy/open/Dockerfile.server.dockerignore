@@ -8,5 +8,6 @@
 !host_agent
 !images/linux-desktop-v1/desktop_mcp.py
 !web
+!deploy/open/voice_files.py
 web/node_modules
 **/__pycache__

@@ -434,6 +434,8 @@ async def test_a_team_with_a_computer_still_running_is_left_alone(client, db, hu
 
 
 async def test_an_idle_team_is_stopped_whole_and_can_start_again(client, db, hub, monkeypatch):
+    from worker.reaper import stop_idle_teams
+
     monkeypatch.setattr(settings, "external_idle_stop", True)
     monkeypatch.setattr(settings, "idle_minutes", 15)
     team = await _team(client, db)
@@ -442,7 +444,8 @@ async def test_an_idle_team_is_stopped_whole_and_can_start_again(client, db, hub
         last_activity_at=now - timedelta(minutes=20), agent_busy=False))
     await db.commit()
     hub.commands.clear()
-    assert await tc.sweep(db, hub, now) == [(uuid.UUID(team["id"]), "idle")]
+    assert await tc.sweep(db, hub, now) == []  # the sweep only marks lost teams: the reaper stops idle ones
+    assert await stop_idle_teams(db, hub, now) == [uuid.UUID(team["id"])]
     ids = [m["run_id"] for m in team["members"]]
     assert [s.run_id for s in hub.sent(StopRun)] == [ids[1], ids[2], ids[0]]  # the workers first, then the Lead
     feed = (await client.get(f"/teams/{team['id']}", headers=H)).json()
@@ -753,7 +756,7 @@ async def test_a_first_start_with_a_nearly_full_disk_says_the_same_sentence(clie
 
 
 async def test_the_reaper_never_stops_one_idle_member_of_a_team_alone(client, db, hub, monkeypatch):
-    from worker.reaper import reap_once
+    from worker.reaper import reap_once, stop_idle_teams
 
     monkeypatch.setattr(settings, "external_idle_stop", True)
     monkeypatch.setattr(settings, "idle_minutes", 15)
@@ -765,14 +768,18 @@ async def test_the_reaper_never_stops_one_idle_member_of_a_team_alone(client, db
     await db.commit()
     hub.commands.clear()
     assert await reap_once(db, hub, now) == [] and hub.sent(StopRun) == []
-    assert await tc.sweep(db, hub, now) == []  # its Lead is at work: the team stays
+    assert await stop_idle_teams(db, hub, now) == []  # its teammates are at work: the team stays
 
-    # A computer that is its own team of one is stopped as before.
+    # With an add-on (the hosted service) the rule is the same: the idle member is left alone.
+    monkeypatch.setattr(ext, "loaded", "hosted")
+    assert await reap_once(db, hub, now) == [] and await stop_idle_teams(db, hub, now) == []
+    assert hub.sent(StopRun) == []
+    monkeypatch.setattr(ext, "loaded", None)
+
+    # A computer that is its own team of one is stopped as a team, with the same clock.
     one = uuid.UUID(solo["members"][0]["run_id"])
     await db.execute(update(Run).where(Run.id == one).values(last_activity_at=now - timedelta(minutes=20), agent_busy=False))
     await db.commit()
-    assert await reap_once(db, hub, now) == [(one, "idle")]
-
-    # With an add-on (the hosted service) the reaper is as it was: the idle member is stopped.
-    monkeypatch.setattr(ext, "loaded", "hosted")
-    assert await reap_once(db, hub, now) == [(w1, "idle")]
+    assert await reap_once(db, hub, now) == []
+    assert await stop_idle_teams(db, hub, now) == [uuid.UUID(solo["id"])]
+    assert [(s.run_id, s.reason) for s in hub.sent(StopRun)] == [(str(one), "idle")]

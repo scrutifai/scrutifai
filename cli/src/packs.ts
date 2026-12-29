@@ -15,6 +15,10 @@
 // 2. In a clone of the repository: its images/ folder, next to cli/.
 // 3. In the published package: its own images/ folder (scripts/copy-assets.mjs copies images/local's two fragments
 //    and images/packs there, package.json `files` lists it).
+//
+// Community packs (community.ts) are packs other people made, from the public list. A PC's owner downloads one into
+// the install's own folder (<install>/community/<id>/), never into the images folder. `allPacks` reads both. A
+// community pack can never take the id of one of ScrutifAI's own packs, and is never part of Recommended.
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, join, sep } from 'node:path';
 import type { Ctx } from './env.ts';
@@ -54,6 +58,12 @@ export interface Pack {
   tested: boolean;
   /** The names of the pack's programs (the plain ones). */
   apps: string[];
+  /** Only on a pack from the community list: it was made by someone else and ScrutifAI has not checked it. */
+  community?: true;
+  /** Only on a community pack: who added it to the list (a GitHub name), or '' when the pack does not say. */
+  author?: string;
+  /** Only on a community pack: its folder on this PC. ScrutifAI's own packs are in the images folder. */
+  dir?: string;
 }
 export type Packs = Map<string, Pack>;
 /** Recommended (every pack marked so), Basic (none), or pack ids. */
@@ -92,9 +102,26 @@ export function readFragments(images: string): { certificate: string; finish: st
 
 const text = (v: unknown, ok: RegExp, otherwise: string) => (typeof v === 'string' && ok.test(v) ? v : otherwise);
 
+/** The folder inside an install that holds the community packs its owner downloaded. */
+export const COMMUNITY_DIR = 'community';
+const AUTHOR = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+
 /** Every real pack folder: id -> pack. This is the allow-list a chosen id is checked against. A folder counts only
  *  with a plain id for a name, an install.sh, and a pack.json that names that same id and lists its needs as ids. */
 export function loadPacks(packsDir: string): Packs {
+  return readPacks(packsDir, false);
+}
+
+/** ScrutifAI's own packs and the community packs this install downloaded. One of ScrutifAI's own ids always means
+ *  ScrutifAI's own pack: a community folder with that name is not read. */
+export function allPacks(images: string, installDir: string | null | undefined): Packs {
+  const packs = loadPacks(join(images, 'packs'));
+  if (!installDir) return packs;
+  for (const [id, p] of readPacks(join(installDir, COMMUNITY_DIR), true)) if (!packs.has(id)) packs.set(id, p);
+  return packs;
+}
+
+function readPacks(packsDir: string, community: boolean): Packs {
   const packs: Packs = new Map();
   let names: string[];
   try { names = readdirSync(packsDir).sort(); } catch { return packs; }
@@ -112,20 +139,22 @@ export function loadPacks(packsDir: string): Packs {
     const needs = p.needs === undefined ? [] : p.needs;
     if (!Array.isArray(needs) || needs.some((n) => typeof n !== 'string' || !PACK_ID.test(n))) continue;
     const size = p.size_mb;
-    packs.set(id, {
+    const pack: Pack = {
       id,
       name: text(p.name, NAME, id),
       summary: text(p.summary, SUMMARY, ''),
       category: text(p.category, NAME, 'Other'),
       version: text(p.version, VERSION, ''),
       sizeMb: typeof size === 'number' && Number.isInteger(size) && size >= 0 && size <= SIZE_MAX_MB ? size : 0,
-      recommended: p.recommended === true,
+      recommended: !community && p.recommended === true,
       needs: needs as string[],
       tested: p.tested !== false,
       apps: (Array.isArray(p.apps) ? p.apps : [])
         .map((a) => (a && typeof a === 'object' ? (a as Record<string, unknown>).name : undefined))
         .filter((n): n is string => typeof n === 'string' && NAME.test(n)).slice(0, 50),
-    });
+    };
+    if (community) Object.assign(pack, { community: true, author: text(p.author, AUTHOR, ''), dir });
+    packs.set(id, pack);
   }
   return packs;
 }

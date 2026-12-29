@@ -105,6 +105,9 @@ test('the error an agent ended with is read from its last result line, then from
     ['the result line wins over the error log', apiError(undefined, 'API Error: 401 Unauthorized'), 'a warning\n', 'API Error: 401 Unauthorized'],
     ['Codex: the message of turn.failed', [{ type: 'turn.failed', error: { message: 'stream disconnected before completion' } }], '', 'stream disconnected before completion'],
     ['Gemini: the message of its error', [{ type: 'result', status: 'error', error: { type: 'Error', message: 'fetch failed' } }], '', 'fetch failed'],
+    // What opencode 1.19.5 wrote on Linux for a model name the provider does not have (2026-12-29): its words are in error.data
+    ['opencode: the message in the error\'s data', [{ type: 'error', sessionID: 'ses_1', error: { name: 'APIError', data: { message: 'The model `x` does not exist.', statusCode: 404, isRetryable: false } } }], '', 'The model `x` does not exist.'],
+    ['opencode: an error with no words: its name', [{ type: 'error', sessionID: 'ses_1', error: { name: 'ProviderModelNotFoundError', data: { modelID: 'x' } } }], '', 'ProviderModelNotFoundError'],
     ['an error line with no words: its code', [{ type: 'result', is_error: true, terminal_reason: 'api_error', api_error: 'no_response' }], '', 'api_error no_response'],
     ['no result line: the last line of the error log', [{ type: 'assistant' }], 'first line\nError: not logged in. Run claude login\n\n', 'Error: not logged in. Run claude login'],
     ['a finished turn says nothing: the error log', [{ type: 'result', is_error: false, result: 'Done.' }], 'Segmentation fault\n', 'Segmentation fault'],

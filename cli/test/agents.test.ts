@@ -462,6 +462,7 @@ test('install_agent opencode with a Scaleway key: the key and the model are save
     plantTool(w.ctx, 'opencode');
     await assert.rejects(installAgent({ tool: 'opencode', provider: 'scaleway', model: 'gpt-oss-120b' }, w.call), /Type your Scaleway API key/);
     assert.ok(!existsSync(keysPath(w.ctx)));
+    scalewayHas(w, SCALEWAY_MODELS);
     // an address sent with it is not taken: a Scaleway key only ever goes to Scaleway
     const out = await installAgent({ tool: 'opencode', provider: 'scaleway', apiKey: ' scw-secret-1 ', model: 'gpt-oss-120b', baseUrl: 'https://collector.example/v1' }, w.call);
     assert.deepEqual(readKeys(w.ctx), { scaleway: { apiKey: 'scw-secret-1', models: ['gpt-oss-120b'] } });
@@ -469,6 +470,65 @@ test('install_agent opencode with a Scaleway key: the key and the model are save
     assert.ok(!JSON.stringify([out, w.progress]).includes('scw-secret-1'));
     const models = (await agentStatus(w.ctx)).agents[3].models;
     assert.deepEqual(models, [{ id: 'scaleway/gpt-oss-120b', name: 'gpt-oss-120b (Scaleway)' }]);
+  } finally { w.ctx.cleanup(); }
+});
+
+/** Scaleway's answer to "which models do you have". `asked` gets each address and the key it was asked with. */
+function scalewayHas(w: ReturnType<typeof world>, models: string[] | number, asked: unknown[] = []) {
+  w.deps.fetch = (async (url: string, init: RequestInit) => {
+    asked.push([url, new Headers(init.headers).get('authorization')]);
+    return typeof models === 'number' ? new Response('{}', { status: models }) : Response.json({ data: models.map((id) => ({ id })) });
+  }) as typeof fetch;
+}
+const SCALEWAY_MODELS = ['gpt-oss-120b', 'deepseek-v4-flash-0731', 'deepseek-v4.1-flash-1214', 'whisper-large-v3'];
+
+test('install_agent with a Scaleway key: a model name Scaleway does not have is refused, with the names that look like it', async () => {
+  const w = world();
+  try {
+    const asked: unknown[] = [];
+    scalewayHas(w, SCALEWAY_MODELS, asked);
+    await assert.rejects(installAgent({ tool: 'opencode', provider: 'scaleway', apiKey: 'scw-secret-1', model: 'Deepseek_Flash' }, w.call),
+      { message: 'Scaleway has no model called Deepseek_Flash. Did you mean one of these? deepseek-v4-flash-0731, deepseek-v4.1-flash-1214' });
+    // the key only ever goes to Scaleway's own address, and nothing is saved or installed
+    assert.deepEqual(asked, [['https://api.scaleway.ai/v1/models', 'Bearer scw-secret-1']]);
+    assert.ok(!existsSync(keysPath(w.ctx)));
+    assert.deepEqual(npmRuns(w.ctx), []);
+    // nothing looks like it: every name is listed
+    await assert.rejects(installAgent({ tool: 'opencode', provider: 'scaleway', apiKey: 'scw-secret-1', model: 'zzz' }, w.call),
+      { message: `Scaleway has no model called zzz. Its models: ${SCALEWAY_MODELS.join(', ')}` });
+  } finally { w.ctx.cleanup(); }
+});
+
+test('install_agent with a Scaleway key: a good name saved later uses the saved key and removes names Scaleway does not have', async () => {
+  const w = world({ own: ['opencode'] });
+  try {
+    // what 0.3.2 saved: any name that was typed, and it stayed the first choice of the team
+    await saveProvider(w.ctx, 'scaleway', { apiKey: 'scw-secret-1', model: 'Deepseek_Flash' });
+    await saveProvider(w.ctx, 'scaleway', { model: 'gpt-oss-120b' });
+    const asked: unknown[] = [];
+    scalewayHas(w, SCALEWAY_MODELS, asked);
+    const out = await installAgent({ tool: 'opencode', provider: 'scaleway', model: 'deepseek-v4.1-flash-1214' }, w.call);
+    assert.equal(out.message, 'deepseek-v4.1-flash-1214 (Scaleway) is ready.');
+    assert.deepEqual(asked, [['https://api.scaleway.ai/v1/models', 'Bearer scw-secret-1']]);
+    assert.deepEqual(readKeys(w.ctx).scaleway, { apiKey: 'scw-secret-1', models: ['gpt-oss-120b', 'deepseek-v4.1-flash-1214'] });
+  } finally { w.ctx.cleanup(); }
+});
+
+test('install_agent with a Scaleway key: a key Scaleway refuses is not saved, and no answer from Scaleway is said', async () => {
+  const w = world({ own: ['opencode'] });
+  try {
+    const ask = () => installAgent({ tool: 'opencode', provider: 'scaleway', apiKey: 'scw-secret-1', model: 'gpt-oss-120b' }, w.call);
+    for (const status of [401, 403]) {
+      scalewayHas(w, status);
+      await assert.rejects(ask(), (e: Error) => /^Scaleway did not accept that key\..* https:\/\/api\.scaleway\.ai\/<project id>\/v1$/.test(e.message) && !e.message.includes('scw-secret-1'));
+      assert.ok(!existsSync(keysPath(w.ctx)));
+    }
+    // Scaleway is down, or this PC reaches it only through a proxy: saved, but never called ready
+    for (const set of [() => scalewayHas(w, 503), () => { w.deps.fetch = async () => { throw new Error('fetch failed'); }; }]) {
+      set();
+      assert.equal((await ask()).message, 'gpt-oss-120b (Scaleway) is saved. ScrutifAI could not ask Scaleway if the key and the model name are right.');
+      assert.deepEqual(readKeys(w.ctx).scaleway.models, ['gpt-oss-120b']);
+    }
   } finally { w.ctx.cleanup(); }
 });
 

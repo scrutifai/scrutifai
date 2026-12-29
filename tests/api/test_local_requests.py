@@ -300,6 +300,7 @@ async def test_every_tool_the_command_knows_has_its_own_token_name(client, db):
     assert local.CONNECT_TOOL_NAMES == {
         "claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "codex": "Codex", "gemini": "Gemini CLI",
         "cursor": "Cursor", "vscode": "VS Code", "windsurf": "Windsurf", "opencode": "opencode",
+        "grok": "Grok Build", "muse": "Muse Code",
     }
     # the same ids and names as the command's own list (cli/src/connect/targets.ts TARGETS)
     text = (Path(__file__).resolve().parents[2] / "cli" / "src" / "connect" / "targets.ts").read_text(encoding="utf-8")

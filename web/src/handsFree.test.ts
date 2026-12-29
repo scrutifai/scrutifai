@@ -1,7 +1,9 @@
 import { test, mock, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { HandsFree, SILENCE_MS, handsFreeOffered, newToRead, readAloud, voicePartner, type RecognitionLike } from './handsFree.ts'
+import { ASK_MS, BEHIND_MS, BLIND_MS, COUNTDOWN_MS, HandsFree, handsFreeOffered, newToRead, readAloud, voicePartner, type RecognitionLike } from './handsFree.ts'
 import { voiceLang } from './voice.ts'
+import { PAUSE_MS, type SendWhen } from './voicePause.ts'
+import type { Sound } from './soundLevel.ts'
 import type { Speaker } from './speaker.ts'
 import type { TeamMember, TeamMessage } from './team.ts'
 
@@ -18,14 +20,28 @@ class FakeRecognition implements RecognitionLike {
   start() {
     this.started = true
   }
+  stops = 0
+  stuck = false // the connection stalls: a stop is never answered
+  private last: string[] = []
+  // Chrome answers a stop with the last words marked final, then ends.
   stop() {
+    this.stops += 1
+    if (this.stuck) return
+    if (this.last.length) this.hear(...this.last)
     this.onend?.()
   }
   abort() {
     this.aborted = true
   }
+  /** Final words. */
   hear(...parts: string[]) {
-    this.onresult?.({ results: parts.map((t) => [{ transcript: t }]) })
+    this.last = parts
+    this.onresult?.({ results: parts.map((t) => Object.assign([{ transcript: t }], { isFinal: true })) })
+  }
+  /** The last part is not final yet. */
+  hearing(...parts: string[]) {
+    this.last = parts
+    this.onresult?.({ results: parts.map((t, i) => Object.assign([{ transcript: t }], { isFinal: i < parts.length - 1 })) })
   }
   get live() {
     return this.started && !this.aborted
@@ -61,13 +77,24 @@ function fakeSpeaker() {
   return s satisfies Speaker & { end(): void }
 }
 
+// In small steps: a timer set by another timer's end must run too.
+function tick(ms: number) {
+  for (let left = ms; left > 0; left -= 10) mock.timers.tick(Math.min(10, left))
+}
+
 const flush = () => new Promise<void>((r) => setImmediate(r))
 
-function setup(sendResult: boolean | (() => Promise<boolean>) = true) {
+// With no meter a send comes this long after the last new word.
+const BLIND_SEND = PAUSE_MS.normal + BLIND_MS + COUNTDOWN_MS
+
+function setup(sendResult: boolean | (() => Promise<boolean>) = true, meter = false) {
   const recs: FakeRecognition[] = []
   const sent: string[] = []
   const heard: string[] = []
   const speaker = fakeSpeaker()
+  const counts: (number | null)[] = []
+  const choice = { when: 'normal' as SendWhen }
+  let sound: ((s: Sound, at?: number) => void) | null = null
   const hf = new HandsFree({
     lang: 'en-GB',
     makeRecognition: () => {
@@ -75,6 +102,9 @@ function setup(sendResult: boolean | (() => Promise<boolean>) = true) {
       recs.push(r)
       return r
     },
+    makeMeter: () => (meter ? { start: (on) => void (sound = on), stop: () => void (sound = null) } : null),
+    sendWhen: () => choice.when,
+    countdown: (ms) => counts.push(ms),
     speaker,
     heard: (t) => heard.push(t),
     send: async (t) => {
@@ -84,10 +114,10 @@ function setup(sendResult: boolean | (() => Promise<boolean>) = true) {
   })
   const rec = () => recs[recs.length - 1]
   const listening = () => recs.filter((r) => r.live).length
-  return { hf, recs, rec, sent, heard, speaker, listening }
+  return { hf, recs, rec, sent, heard, speaker, listening, counts, choice, sound: (s: Sound, at?: number) => sound?.(s, at), metering: () => sound !== null }
 }
 
-beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
 afterEach(() => mock.timers.reset())
 
 test('hands-free listens in English, continuously, with words as they come', () => {
@@ -99,14 +129,14 @@ test('hands-free listens in English, continuously, with words as they come', () 
   assert.equal(rec().live, true)
 })
 
-test('a pause of 1.5 s after speaking sends the words, then listening resumes', async () => {
+test('with no sound meter a longer pause after the last new word sends the words, then listening resumes', async () => {
   const { hf, rec, recs, sent, heard, listening } = setup()
   hf.start()
   rec().hear('hello ', 'team')
   assert.deepEqual(heard, ['hello team'])
-  mock.timers.tick(SILENCE_MS - 1)
+  tick(BLIND_SEND - 1)
   assert.deepEqual(sent, [])
-  mock.timers.tick(1)
+  tick(1)
   assert.deepEqual(sent, ['hello team'])
   assert.equal(recs[0].aborted, true) // nothing more goes into the message being sent
   await flush()
@@ -116,24 +146,24 @@ test('a pause of 1.5 s after speaking sends the words, then listening resumes', 
   assert.equal(heard.at(-1), 'next one') // the sent words are gone
 })
 
-test('more speech restarts the silence timer', () => {
+test('more speech restarts the pause', () => {
   const { hf, rec, sent } = setup()
   hf.start()
   rec().hear('make a')
-  mock.timers.tick(1000)
+  tick(BLIND_SEND - 100)
   rec().hear('make a', ' poster')
-  mock.timers.tick(1000)
+  tick(BLIND_SEND - 100)
   assert.deepEqual(sent, [])
-  mock.timers.tick(500)
+  tick(100)
   assert.deepEqual(sent, ['make a poster'])
 })
 
 test('empty speech sends nothing', () => {
   const { hf, rec, sent } = setup()
   hf.start()
-  mock.timers.tick(5000)
+  tick(5000)
   rec().hear('   ')
-  mock.timers.tick(5000)
+  tick(5000)
   assert.deepEqual(sent, [])
 })
 
@@ -142,7 +172,7 @@ test('words sent or cleared by hand are not sent again', () => {
   hf.start()
   rec().hear('typed send')
   hf.clear()
-  mock.timers.tick(SILENCE_MS * 2)
+  tick(BLIND_SEND * 2)
   assert.deepEqual(sent, [])
   assert.equal(recs.length, 2) // the words still on their way are dropped
   rec().hear('fresh')
@@ -156,7 +186,7 @@ test('words heard before the browser restarts listening are kept', () => {
   rec().stop() // Chrome ended recognition by itself
   assert.equal(recs.length, 2)
   rec().hear('second part')
-  mock.timers.tick(SILENCE_MS)
+  tick(BLIND_SEND)
   assert.deepEqual(sent, ['first part second part'])
 })
 
@@ -164,10 +194,10 @@ test('words that could not be sent are kept for the next pause', async () => {
   const { hf, rec, sent } = setup(false)
   hf.start()
   rec().hear('try this')
-  mock.timers.tick(SILENCE_MS)
+  tick(BLIND_SEND)
   await flush()
   rec().hear('again')
-  mock.timers.tick(SILENCE_MS)
+  tick(BLIND_SEND)
   assert.deepEqual(sent, ['try this', 'try this again'])
 })
 
@@ -176,7 +206,7 @@ test('switching off stops listening and sends nothing more', () => {
   hf.start()
   rec().hear('half a sentence')
   hf.stop()
-  mock.timers.tick(5000)
+  tick(5000)
   assert.deepEqual(sent, [])
   assert.equal(listening(), 0)
 })
@@ -202,6 +232,278 @@ test('a blocked microphone switches hands-free off', () => {
   recs[0].onerror?.({ error: 'not-allowed' })
   assert.equal(hf.on, false)
   assert.deepEqual(problems, ['blocked'])
+})
+
+// ---- when a message is sent ----
+
+// The person speaks for `ms`, and the words arrive while they do.
+function say(x: ReturnType<typeof setup>, words: string, ms = 1000) {
+  x.sound('loud')
+  tick(ms)
+  x.rec().hearing(words)
+  x.sound('quiet')
+}
+
+test('quiet for the pause, then a countdown, then the message goes', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  x.sound('quiet')
+  say(x, 'make a poster')
+  tick(1250)
+  x.rec().hear('make a poster') // Chrome marks the words final about 1.25 s after the voice stops
+  tick(PAUSE_MS.normal - 1250 - 1)
+  assert.deepEqual(x.counts, [])
+  tick(1)
+  assert.deepEqual(x.counts, [COUNTDOWN_MS])
+  tick(COUNTDOWN_MS - 1)
+  assert.deepEqual(x.sent, [])
+  tick(1)
+  assert.deepEqual(x.sent, ['make a poster'])
+  assert.equal(x.recs[0].stops, 0) // the recognizer did not have to be asked
+})
+
+test('the pause counts from the end of the voice, not from when the meter was sure of it', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  x.sound('loud')
+  tick(1000)
+  x.rec().hear('make a poster')
+  const ended = Date.now()
+  tick(300)
+  x.sound('quiet', ended)
+  tick(PAUSE_MS.normal - 300 + COUNTDOWN_MS)
+  assert.deepEqual(x.sent, ['make a poster'])
+})
+
+test('an internet stall sends nothing while the person still talks', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  x.sound('loud')
+  tick(1000)
+  x.rec().hear('I need a report')
+  tick(20000) // no words arrive, the microphone still hears the voice
+  assert.deepEqual(x.sent, [])
+  assert.deepEqual(x.counts, [])
+})
+
+test('an internet stall sends nothing after the person stopped, until the words are complete', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  x.sound('loud')
+  tick(1000)
+  x.rec().hear('I need a report')
+  tick(3000) // more was said, and none of it has arrived
+  x.recs[0].stuck = true
+  x.sound('quiet')
+  tick(PAUSE_MS.normal + BEHIND_MS - 10)
+  assert.equal(x.recs[0].stops, 0) // it goes on listening: a stop would lose what is said next
+  tick(10)
+  assert.equal(x.recs[0].stops, 1) // it was asked for the rest
+  tick(COUNTDOWN_MS + 1000)
+  assert.deepEqual(x.sent, [])
+  x.rec().hear('I need a report', ' about the weather')
+  x.rec().onend?.()
+  tick(PAUSE_MS.normal + COUNTDOWN_MS)
+  assert.deepEqual(x.sent, ['I need a report about the weather'])
+})
+
+test('a stall that ends before the recognizer is asked costs nothing: the late words join and the message goes whole', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  say(x, 'I want you to')
+  tick(1000)
+  x.sound('loud')
+  tick(1500)
+  x.sound('quiet')
+  tick(PAUSE_MS.normal + BEHIND_MS / 2)
+  x.rec().hear('I want you to compare the printers')
+  tick(PAUSE_MS.normal + COUNTDOWN_MS)
+  assert.deepEqual(x.sent, ['I want you to compare the printers'])
+  assert.equal(x.recs[0].stops, 0)
+})
+
+test('words said while the recognizer was finishing are missing, so the message is kept and not sent by itself', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  say(x, 'I want you to')
+  x.recs[0].stuck = true
+  tick(PAUSE_MS.normal)
+  assert.equal(x.recs[0].stops, 1)
+  x.sound('loud')
+  tick(1000)
+  x.sound('quiet')
+  x.rec().hear('I want you to look') // its last words, from before
+  x.rec().onend?.()
+  tick(60000)
+  assert.deepEqual(x.sent, [])
+  say(x, 'compare the printers')
+  x.rec().hear('compare the printers')
+  tick(PAUSE_MS.normal + COUNTDOWN_MS)
+  assert.deepEqual(x.sent, ['I want you to look compare the printers'])
+})
+
+test('a recognizer that never answers is started again, with the words kept and not sent', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  say(x, 'I need a')
+  x.recs[0].stuck = true
+  tick(PAUSE_MS.normal + ASK_MS)
+  assert.equal(x.recs[0].aborted, true)
+  assert.equal(x.recs.length, 2)
+  assert.equal(x.listening(), 1)
+  assert.deepEqual(x.sent, [])
+  say(x, 'report')
+  tick(PAUSE_MS.normal + COUNTDOWN_MS)
+  assert.deepEqual(x.sent, ['I need a report'])
+})
+
+test('words not final when the pause is over are asked for, and go out final', () => {
+  const x = setup(true, true)
+  x.choice.when = 'short'
+  x.hf.start()
+  say(x, 'make a poster')
+  tick(PAUSE_MS.short)
+  assert.equal(x.recs[0].stops, 1)
+  assert.equal(x.listening() >= 1, true) // listening again at once
+  tick(COUNTDOWN_MS)
+  assert.deepEqual(x.sent, ['make a poster'])
+})
+
+test('talking again during the countdown stops it, and the new words join the message', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  say(x, 'make a poster')
+  x.rec().hear('make a poster')
+  tick(PAUSE_MS.normal + COUNTDOWN_MS / 2)
+  x.sound('loud')
+  assert.deepEqual(x.counts, [COUNTDOWN_MS, null])
+  tick(1500)
+  x.rec().hear('make a poster', ' for the school')
+  x.sound('quiet')
+  assert.deepEqual(x.sent, [])
+  tick(PAUSE_MS.normal + COUNTDOWN_MS)
+  assert.deepEqual(x.sent, ['make a poster for the school'])
+})
+
+test('new words during the countdown stop it too', () => {
+  const x = setup()
+  x.hf.start()
+  x.rec().hear('make a poster')
+  tick(PAUSE_MS.normal + BLIND_MS + 100)
+  x.rec().hearing('make a poster', ' for')
+  assert.deepEqual(x.counts, [COUNTDOWN_MS, null])
+  tick(COUNTDOWN_MS)
+  assert.deepEqual(x.sent, [])
+})
+
+test('a meter that did not hear the voice of the words is not believed: the longer pause holds', () => {
+  const x = setup(true, true)
+  x.hf.start()
+  x.sound('quiet') // the microphone gives the meter nothing
+  tick(5000)
+  x.rec().hear('make a poster')
+  tick(BLIND_SEND - 1)
+  assert.deepEqual(x.sent, [])
+  tick(1)
+  assert.deepEqual(x.sent, ['make a poster'])
+})
+
+test('the pause choice sets how long the quiet must be', () => {
+  for (const when of ['short', 'normal', 'long'] as const) {
+    const x = setup(true, true)
+    x.choice.when = when
+    x.hf.start()
+    say(x, 'hello')
+    x.rec().hear('hello')
+    tick(PAUSE_MS[when] + COUNTDOWN_MS - 1)
+    assert.deepEqual(x.sent, [], when)
+    tick(1)
+    assert.deepEqual(x.sent, ['hello'], when)
+    x.hf.stop()
+  }
+  assert.ok(PAUSE_MS.short < PAUSE_MS.normal && PAUSE_MS.normal < PAUSE_MS.long)
+})
+
+test('manual: a pause never sends, a spoken "send" does, without the word itself', () => {
+  const x = setup(true, true)
+  x.choice.when = 'manual'
+  x.hf.start()
+  say(x, 'make a poster')
+  x.rec().hear('make a poster')
+  tick(60000)
+  assert.deepEqual(x.sent, [])
+  x.sound('loud')
+  tick(400)
+  x.rec().hearing('make a poster', ' send')
+  assert.equal(x.heard.at(-1), 'make a poster')
+  x.sound('quiet')
+  tick(PAUSE_MS.short + COUNTDOWN_MS)
+  assert.deepEqual(x.sent, ['make a poster'])
+})
+
+test('manual: words after "send" take the command back', () => {
+  const x = setup(true, true)
+  x.choice.when = 'manual'
+  x.hf.start()
+  say(x, 'make a poster')
+  x.rec().hear('make a poster', ' send')
+  tick(PAUSE_MS.short + 100)
+  x.sound('loud')
+  tick(400)
+  x.rec().hear('make a poster', ' send', ' it to Tom')
+  x.sound('quiet')
+  tick(60000)
+  assert.deepEqual(x.sent, [])
+  assert.equal(x.heard.at(-1), 'make a poster send it to Tom')
+})
+
+test('a key sends at once, in every mode', () => {
+  const x = setup(true, true)
+  x.choice.when = 'manual'
+  x.hf.start()
+  x.hf.sendNow()
+  assert.deepEqual(x.sent, []) // nothing said yet
+  say(x, 'make a poster')
+  x.hf.sendNow()
+  assert.deepEqual(x.sent, ['make a poster'])
+})
+
+test('a change of the pause choice counts from the next moment on', () => {
+  const x = setup(true, true)
+  x.choice.when = 'manual'
+  x.hf.start()
+  say(x, 'hello')
+  x.rec().hear('hello')
+  tick(10000)
+  x.choice.when = 'normal'
+  x.hf.choiceChanged()
+  tick(COUNTDOWN_MS + 10)
+  assert.deepEqual(x.sent, ['hello'])
+})
+
+test('the meter runs only while voice mode is on', () => {
+  const x = setup(true, true)
+  assert.equal(x.metering(), false)
+  x.hf.start()
+  assert.equal(x.metering(), true)
+  x.hf.stop()
+  assert.equal(x.metering(), false)
+})
+
+test('a reply read aloud does not count as the person talking', async () => {
+  const x = setup(true, true)
+  x.hf.start()
+  x.hf.say('On it.', 'Lead')
+  x.sound('loud')
+  tick(3000)
+  x.speaker.end()
+  x.sound('quiet')
+  await flush()
+  say(x, 'thanks')
+  x.rec().hear('thanks')
+  tick(PAUSE_MS.normal + COUNTDOWN_MS)
+  assert.equal(x.rec().stops, 0)
+  assert.deepEqual(x.sent, ['thanks'])
 })
 
 // ---- R1 echo ----
@@ -254,7 +556,7 @@ test('a reply waits while the person has unsent words, and is read after they ar
   rec().hear('I want the')
   hf.say('Done.', 'W1')
   assert.deepEqual(speaker.spoken, [])
-  mock.timers.tick(SILENCE_MS)
+  tick(BLIND_SEND)
   assert.deepEqual(sent, ['I want the'])
   await flush()
   assert.deepEqual(speaker.spoken, [['Done.', 'W1']])

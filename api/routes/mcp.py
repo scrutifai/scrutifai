@@ -251,8 +251,9 @@ def team_instructions(member: "Member") -> str:
 
 def instructions(member: "Member | None" = None) -> str:
     idle = (
-        f" A computer with no calls for {settings.idle_minutes} minutes stops on its own; "
-        "waiting for a message does not count as a call."
+        f" A team with no calls on any of its computers for {settings.idle_minutes} minutes stops on its own, as a "
+        "whole; waiting for a message does not count as a call. A computer that waits while a teammate works is not "
+        "stopped."
         if settings.external_idle_stop
         else ""
     )

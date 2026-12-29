@@ -71,6 +71,8 @@ test('connect_status: every tool the command knows, in its order, with whether i
       { id: 'vscode', name: 'VS Code', found: false },
       { id: 'windsurf', name: 'Windsurf', found: false },
       { id: 'opencode', name: 'opencode', found: false },
+      { id: 'grok', name: 'Grok Build', found: false },
+      { id: 'muse', name: 'Muse Code', found: false },
     ] } });
     assert.deepEqual((done.result as { tools: { id: string }[] }).tools.map((t) => t.id), TARGETS.map((t) => t.id));
     assert.deepEqual(readdirSync(w.ctx.home), before);

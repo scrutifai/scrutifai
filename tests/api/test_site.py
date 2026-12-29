@@ -194,3 +194,26 @@ async def test_the_site_app_refuses_a_foreign_host_for_web_files_too(tmp_path):
         served = await c.get("/", headers={"accept": "text/html"})
     assert refused.status_code == 400 and "the app" not in refused.text
     assert served.status_code == 200 and "the app" in served.text
+
+
+async def test_every_page_and_built_file_lets_the_voice_listener_use_several_threads(http, dist):
+    """The listener of voice mode runs in the browser, and browsers give several threads only to a page and a worker
+    script that carry these two headers."""
+    (dist / "voice-files").mkdir()
+    (dist / "voice-files" / "tinyasr.wasm").write_bytes(b"\0asm")
+    for path, headers in (("/", HTML), ("/teams/1", HTML), ("/assets/app-abc123.js", {}), ("/voice-files/tinyasr.wasm", {})):
+        r = await http.get(path, headers=headers)
+        assert r.headers["cross-origin-opener-policy"] == "same-origin", path
+        assert r.headers["cross-origin-embedder-policy"] == "credentialless", path
+
+
+async def test_voice_files_are_checked_on_every_visit(http, dist):
+    # Their names stay the same when a new version replaces them, so a browser must not mix old and new ones.
+    (dist / "voice-files").mkdir()
+    (dist / "voice-files" / "tinyasr.wasm").write_bytes(b"\0asm")
+    (dist / "voice-files" / "model.tzf.gz").write_bytes(b"\x1f\x8b")
+    r = await http.get("/voice-files/tinyasr.wasm")
+    assert (r.headers["cache-control"], r.headers["content-type"]) == ("no-cache", "application/wasm")
+    r = await http.head("/voice-files/model.tzf.gz")
+    assert r.status_code == 200
+    assert "content-encoding" not in r.headers  # the app unpacks it

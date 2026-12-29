@@ -5,7 +5,7 @@ import { LOOK_OFF, TINTS, YOU_TINT, lastWords, lookTint, nextLook, ringFor, tint
 import { hashLabel } from './speaker.ts'
 
 const run = (events: VoiceLookEvent[], from: VoiceLook = LOOK_OFF) => events.reduce(nextLook, from)
-const KINDS = ['off', 'listening', 'hearing', 'waiting', 'speaking']
+const KINDS = ['off', 'preparing', 'listening', 'hearing', 'sending', 'waiting', 'speaking']
 
 test('voice mode off shows nothing, whatever happens, until it is switched on', () => {
   assert.deepEqual(run([{ type: 'heard', words: 'hello' }, { type: 'sent', words: 'hello' }, { type: 'speak', member: 'W1', words: 'Hi' }]), LOOK_OFF)
@@ -27,10 +27,19 @@ test('one flow with no sent step: listening, the words as heard, a quiet wait, t
   assert.deepEqual(s, { kind: 'listening' })
 })
 
-test('no look is called sent: the state machine has exactly five looks', () => {
+test('no look is called sent: the state machine has exactly these looks', () => {
   const src = readFileSync(new URL('./voiceLook.ts', import.meta.url), 'utf8')
   const kinds = [...src.matchAll(/kind: '(\w+)'/g)].map((m) => m[1])
   assert.deepEqual([...new Set(kinds)].sort(), [...KINDS].sort())
+})
+
+test('while the listener loads the page says so, and never takes the listening look back', () => {
+  const s = nextLook(LOOK_OFF, { type: 'prepare' })
+  assert.deepEqual(s, { kind: 'preparing' })
+  const on = nextLook(s, { type: 'start' })
+  assert.deepEqual(on, { kind: 'listening' })
+  assert.deepEqual(nextLook(on, { type: 'prepare' }), on)
+  assert.deepEqual(nextLook(s, { type: 'stop' }), LOOK_OFF)
 })
 
 test('the wait ends by itself when no reply comes, and new speech ends it at once', () => {
@@ -60,8 +69,21 @@ test('while a reply is read, heard words, sends and rests change nothing, and qu
   assert.deepEqual(s, { kind: 'speaking', member: 'Lead', words: 'Next one.' })
 })
 
+test('the countdown shows the words with Sending, and talking again takes it back', () => {
+  const hearing: VoiceLook = { kind: 'hearing', words: 'make a poster' }
+  const sending = nextLook(hearing, { type: 'countdown', ms: 1000 })
+  assert.deepEqual(sending, { kind: 'sending', words: 'make a poster', ms: 1000 })
+  assert.deepEqual(nextLook(sending, { type: 'countdown', ms: null }), hearing)
+  assert.deepEqual(nextLook(sending, { type: 'heard', words: 'make a poster for' }), { kind: 'hearing', words: 'make a poster for' })
+  assert.deepEqual(nextLook(sending, { type: 'heard', words: 'make a poster' }), sending) // the same words again change nothing
+  assert.deepEqual(nextLook(sending, { type: 'sent', words: 'make a poster' }), { kind: 'waiting', words: 'make a poster' })
+  assert.deepEqual(nextLook(sending, { type: 'cleared' }), { kind: 'listening' })
+  const waiting: VoiceLook = { kind: 'waiting', words: 'x' }
+  assert.equal(nextLook(waiting, { type: 'countdown', ms: null }), waiting)
+})
+
 test('switching off from any look shows nothing', () => {
-  for (const s of [{ kind: 'listening' }, { kind: 'hearing', words: 'a' }, { kind: 'waiting', words: 'a' }, { kind: 'speaking', member: 'W1', words: 'b' }] as VoiceLook[]) {
+  for (const s of [{ kind: 'listening' }, { kind: 'hearing', words: 'a' }, { kind: 'sending', words: 'a', ms: 1000 }, { kind: 'waiting', words: 'a' }, { kind: 'speaking', member: 'W1', words: 'b' }] as VoiceLook[]) {
     assert.deepEqual(nextLook(s, { type: 'stop' }), LOOK_OFF)
   }
 })

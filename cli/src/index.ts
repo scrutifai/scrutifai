@@ -65,6 +65,9 @@ Usage: npx scrutifai [command]
   apps                  List the programs your computers can have, with their sizes and what is installed.
       apps add <name>     Add a program to your computers. Several names may follow.
       apps remove <name>  Take a program off your computers.
+      apps community      List the programs other people made (the community list). ScrutifAI has
+                        not checked them for safety. Add one with: apps add community/<name>
+                        It shows a warning and asks first. --yes answers the question.
                         Computers that are running keep the programs they started with.
   login                 Sign in to ScrutifAI's servers in your browser.
   logout                Forget that sign-in on this computer.
@@ -221,7 +224,7 @@ export async function main(argv: string[], ctx: Ctx, o: { signal?: AbortSignal;
         port: { type: 'string' }, slots: { type: 'string' }, certs: { type: 'string' }, force: { type: 'boolean' },
         details: { type: 'boolean' }, 'no-open': { type: 'boolean' }, browser: { type: 'boolean' },
         'no-shortcut': { type: 'boolean' }, 'wait-on-error': { type: 'boolean' }, apps: { type: 'string' },
-        'host-app': { type: 'boolean' }, 'graphics-card': { type: 'string' },
+        'host-app': { type: 'boolean' }, 'graphics-card': { type: 'string' }, yes: { type: 'boolean' },
       },
     });
   } catch (e) {
@@ -339,7 +342,7 @@ export async function main(argv: string[], ctx: Ctx, o: { signal?: AbortSignal;
       case 'open':
         return await openApp(ctx, { browser: Boolean(v.browser), hostApp: Boolean(v['host-app']) });
       case 'apps':
-        return await appsCommand(ctx, pos.slice(1), { signal: o.signal });
+        return await appsCommand(ctx, pos.slice(1), { signal: o.signal, yes: Boolean(v.yes) });
       case 'down':
         return await down(ctx, { force: Boolean(v.force) });
       case 'update':

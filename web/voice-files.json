@@ -1,0 +1,163 @@
+[
+  {
+    "name": "tinyasr.wasm",
+    "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/web/tinyasr.wasm",
+    "bytes": 885977,
+    "sha256": "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7",
+    "licence": "GPL-3.0-or-later"
+  },
+  {
+    "name": "tinyasr-relaxed.wasm",
+    "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/web/tinyasr-relaxed.wasm",
+    "bytes": 881201,
+    "sha256": "02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d",
+    "licence": "GPL-3.0-or-later"
+  },
+  {
+    "name": "tinyasr-mt.wasm",
+    "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/web/tinyasr-mt.wasm",
+    "bytes": 940066,
+    "sha256": "80207fee72bef4b7302531f47707c33529e33c2d49f2e6cb9b9f227e8c91676e",
+    "licence": "GPL-3.0-or-later"
+  },
+  {
+    "name": "tinyasr-mt-relaxed.wasm",
+    "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/web/tinyasr-mt-relaxed.wasm",
+    "bytes": 935138,
+    "sha256": "a129bb4e1eb5beabd3bdf544fc0491c7d3231d2f01aad5d1273eeb960dc4923f",
+    "licence": "GPL-3.0-or-later"
+  },
+  {
+    "name": "en-ru-uk.tzf.gz",
+    "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models/en-ru-uk.tzf.gz",
+    "bytes": 33400935,
+    "sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    "licence": "GPL-3.0-or-later"
+  },
+  {
+    "name": "silero_vad.onnx.gz",
+    "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models/silero_vad.onnx.gz",
+    "bytes": 1936861,
+    "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+    "licence": "MIT"
+  },
+  {
+    "name": "phonon/pkg",
+    "url": "https://registry.npmjs.org/phonon-tts/-/phonon-tts-0.10.2.tgz",
+    "bytes": 7029249,
+    "sha256": "7ac66c7dc71baf0c87729e017dfeb8cda5c98be168f14bb6e19f87308bde66c3",
+    "licence": "MIT OR Apache-2.0"
+  },
+  {
+    "name": "phonon/model/model.q8.gguf",
+    "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/model.q8.gguf",
+    "bytes": 64512352,
+    "sha256": "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/model/tokenizer.json",
+    "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/tokenizer.json",
+    "bytes": 277967,
+    "sha256": "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/model/config.json",
+    "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/config.json",
+    "bytes": 4634,
+    "sha256": "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Easton.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/LMDIYE0Oa377Qh6Z.safetensors",
+    "bytes": 256136,
+    "sha256": "45c582673cb20edb04ddcca2b5a8865ddfb0a82599efadb269021e87d20fbdd4",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Trevor.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/0zLApsZfVLLNaEGl.safetensors",
+    "bytes": 256136,
+    "sha256": "dc1341c8937af5534e6bbcc5c0fc5e7c10312229b59061228074f93683fe2261",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Russell.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/_6Aslh2DxfmnRLmP.safetensors",
+    "bytes": 256136,
+    "sha256": "beae9e4030efce0a935fcb0f807dc0784d598bcaa87ad4aacb047436b1eaa411",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Preston.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/qIxlZ7Ei8KvWlyQH.safetensors",
+    "bytes": 256136,
+    "sha256": "6e04b84d3ae8751b22bca0a4f63936f9cb648f4f2182b2d0788071ea1c0b68a1",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Miles.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/d9XCyhjo4JhkHF1d.safetensors",
+    "bytes": 256136,
+    "sha256": "eab20e4f159b48cfbc01b1885804e24f681f80e7a64f909182763a4e3361bee8",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Sterling.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/6MFfc37kq0sBjBjy.safetensors",
+    "bytes": 256136,
+    "sha256": "0447c106505097813fd0101518973934e288341b187adbfb2d0bf9b4c9a0c02e",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Alfie.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/X6NceqF285Gr04gb.safetensors",
+    "bytes": 256136,
+    "sha256": "4de75497fff3030168e8aa6dca23ffeb332b1bc8c25d0bf3507ceadac953ae9c",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Hugh.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/YyKcxPG7iIgS3jsK.safetensors",
+    "bytes": 256136,
+    "sha256": "3169d74b47a54d1eb15e4c243f56393abe9fe90c7e1c308ecf96ee67618b152a",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Edwin.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/zUCxzrOrugTSis03.safetensors",
+    "bytes": 256136,
+    "sha256": "ff1d0735b8b45710462b1d1f846da040f970c6eb62c7c2f36dbfb8e5bde74f1e",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Spencer.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/JOW0vchyswkQUMDS.safetensors",
+    "bytes": 256136,
+    "sha256": "cc9ac1107b0ffce282374a19beb7bfa95847724e6b7afbac991b4ae4277d5e6d",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Toby.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/dME3IWyZBvmh1n1q.safetensors",
+    "bytes": 256136,
+    "sha256": "09ab315c7f4b72b4d71e66cb756184cedfb1f14d222d096e115bf95bfe7b29dc",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Teddy.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/Zn7g6NxLqXlJb7Qi.safetensors",
+    "bytes": 256136,
+    "sha256": "baea0ea9506f3237a5ebfc61afb7c72dbd189c5603b199ef42fbb00dbda379e0",
+    "licence": "Apache-2.0"
+  },
+  {
+    "name": "phonon/voices/Reuben.safetensors",
+    "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/CF0NgaMwHMMrHZn0.safetensors",
+    "bytes": 256136,
+    "sha256": "dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a",
+    "licence": "Apache-2.0"
+  }
+]

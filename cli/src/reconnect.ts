@@ -125,8 +125,10 @@ function errorText(e: Record<string, unknown>): string {
 export function lastError(logFile: string, errFile: string): string {
   const end = lastEnd(tailJson(logFile));
   if (end && isErrorEnd(end)) {
-    const inner = end.error && typeof end.error === 'object' ? (end.error as Record<string, unknown>).message : end.error;
-    const said = [end.result, end.message, inner].map((v) => (typeof v === 'string' ? v.trim() : '')).find(Boolean)
+    // opencode puts its words one level deeper: {type: "error", error: {name, data: {message}}} (1.19.5, 2026-12-29).
+    const e = end.error && typeof end.error === 'object' ? end.error as Record<string, unknown> : null;
+    const data = e?.data && typeof e.data === 'object' ? e.data as Record<string, unknown> : null;
+    const said = [end.result, end.message, e ? e.message : end.error, data?.message, e?.name].map((v) => (typeof v === 'string' ? v.trim() : '')).find(Boolean)
       ?? [end.terminal_reason, end.api_error].map(str).filter(Boolean).join(' ');
     if (said) return said.replace(/\s+/g, ' ').slice(0, 300);
   }

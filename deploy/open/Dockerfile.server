@@ -10,11 +10,13 @@
 #   --build-arg DEPS=prebuilt --build-arg DEPS_IMAGE=<image>   take the Python packages from /app/.venv of an image
 #       built from the same uv.lock (for example the host agent image of host_agent/Dockerfile)
 #   --build-arg WEB=prebuilt                                   take the web app from web/dist (npm --prefix web run build)
+#   --build-arg VOICE=none                                     leave out the files of voice mode (about 114 MB)
 ARG PYTHON_IMAGE=ghcr.io/astral-sh/uv:python3.11-bookworm-slim
 ARG NODE_IMAGE=node:22-bookworm-slim
 ARG DEPS=fresh
 ARG DEPS_IMAGE=${PYTHON_IMAGE}
 ARG WEB=fresh
+ARG VOICE=fresh
 
 # -- the Python packages, exactly as uv.lock names them -------------------------------------------
 FROM ${PYTHON_IMAGE} AS deps-fresh
@@ -39,6 +41,17 @@ COPY web/dist /web/dist
 
 FROM web-${WEB} AS web
 
+# -- the files of voice mode: it listens and speaks in the browser, with files from this server --------
+FROM ${PYTHON_IMAGE} AS voice-fresh
+WORKDIR /src
+COPY deploy/open/voice_files.py web/voice-files.json ./
+RUN python voice_files.py voice-files.json /voice-files
+
+FROM ${PYTHON_IMAGE} AS voice-none
+RUN mkdir /voice-files
+
+FROM voice-${VOICE} AS voice
+
 # -- the image --------------------------------------------------------------------------------------
 FROM ${PYTHON_IMAGE}
 WORKDIR /app
@@ -52,6 +65,7 @@ COPY host_agent host_agent
 # The desktop tools of the MCP endpoint are read from this file (api/routes/mcp.py).
 COPY images/linux-desktop-v1/desktop_mcp.py images/linux-desktop-v1/desktop_mcp.py
 COPY --from=web /web/dist web/dist
+COPY --from=voice /voice-files web/dist/voice-files
 
 # Saved files live in /data/storage (a volume in the Compose file). The API and the worker run as this user; the
 # host agent runs as root, because it holds Docker's control socket (the Compose file sets that).

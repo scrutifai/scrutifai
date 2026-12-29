@@ -26,7 +26,7 @@ export function commandSays(open: boolean): string {
 // One tool at a time (easy-start round, W2): `scrutifai connect --tool <id>` adds ScrutifAI to that one tool. The
 // command's ids (cli/src/connect/targets.ts TARGETS) are the tabs' ids. Claude Desktop's tab is claude.ai's set-up on
 // the web, so it has no line. The page shows the line away from the user's own PC: there the app adds the tool itself.
-export const COMMAND_TOOLS: readonly string[] = ['claude-code', 'codex', 'gemini', 'cursor', 'vscode', 'windsurf', 'opencode']
+export const COMMAND_TOOLS: readonly string[] = ['claude-code', 'codex', 'gemini', 'cursor', 'vscode', 'windsurf', 'opencode', 'grok', 'muse']
 export const TOOL_COMMAND_SAYS = 'Easiest: paste this in a terminal. It adds ScrutifAI to {name}.'
 export const OR_BY_HAND = 'Or by hand'
 
@@ -53,6 +53,8 @@ export const TOOLS = [
   { id: 'vscode', name: 'VS Code' },
   { id: 'windsurf', name: 'Windsurf' },
   { id: 'opencode', name: 'opencode' },
+  { id: 'grok', name: 'Grok Build' },
+  { id: 'muse', name: 'Muse Code' },
   { id: 'api', name: 'API' },
 ] as const
 
@@ -252,6 +254,25 @@ export function setupFor(id: ToolId, { mcpUrl, apiUrl, token }: SetupInput): Set
           ASK,
         ],
       }
+    case 'grok':
+      return {
+        copy: `grok mcp add --transport http ${SERVER} ${mcpUrl}${header}`,
+        steps: [
+          'Run this once in a terminal.',
+          token ? 'Start Grok and type /mcps to check that scrutifai is connected.' : 'Start Grok and type /mcps to sign in.',
+          ASK,
+        ],
+      }
+    case 'muse':
+      return token
+        ? {
+            copy: `muse mcp add ${SERVER} --url ${mcpUrl} -H "Authorization: Bearer ${token}"`,
+            steps: ['Run this once in a terminal.', ASK],
+          }
+        : {
+            copy: `muse mcp add ${SERVER} --url ${mcpUrl}\nmuse mcp login ${SERVER}`,
+            steps: ['Run these two lines in a terminal. The second opens your browser to sign in.', ASK],
+          }
     case 'any':
       return {
         copy: json({ mcpServers: { [SERVER]: server('url', mcpUrl, token ?? TOKEN_PLACEHOLDER) } }),

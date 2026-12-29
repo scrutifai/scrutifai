@@ -520,3 +520,91 @@ test('X6: a time limit for a tool\'s own command is passed on only when one is s
     assert.match(hung.lines.join('\n'), /FAILED: .*\n?.*did not finish in 60 seconds/);
   } finally { hung.cleanup(); }
 });
+
+// Grok Build and Muse Code. Both shapes are the ones each tool's own `mcp add` wrote on the build PC on 2026-12-28
+// (grok 2.0.25, Muse Code 1.5.5).
+
+test('Grok Build: [mcp_servers.scrutifai] in ~/.grok/config.toml, other tables kept, and how to sign in', async () => {
+  const ctx = tempCtx();
+  const p = join(ctx.home, '.grok', 'config.toml');
+  put(p, '[cli]\nchannel = "unified"\n\n[mcp_servers.other]\ncommand = "x"\n');
+  try {
+    const r = await runConnect(ctx, base(ctx));
+    assert.deepEqual(r.find((t) => t.id === 'grok'), { id: 'grok', name: 'Grok Build', ok: true, manual: false, changed: true });
+    assert.equal(read(p), '[cli]\nchannel = "unified"\n\n[mcp_servers.other]\ncommand = "x"\n\n[mcp_servers.scrutifai]\nurl = "http://api.test/mcp"\nenabled = true\n');
+    assert.ok(existsSync(p + '.scrutifai-bak'));
+    assert.ok(ctx.lines.some((l) => l.includes('/mcps')), 'says how to sign in from Grok');
+    assert.ok(!read(p).includes(TOKEN));
+  } finally { ctx.cleanup(); }
+});
+
+test('Grok Build with --with-token adds a headers table, in the folder GROK_HOME names', async () => {
+  const ctx = tempCtx();
+  const home = join(ctx.home, 'elsewhere', 'grok');
+  ctx.env.GROK_HOME = home;
+  mkdirSync(home, { recursive: true });
+  try {
+    await runConnect(ctx, base(ctx, { tool: 'grok', withToken: true }));
+    assert.equal(read(join(home, 'config.toml')),
+      `[mcp_servers.scrutifai]\nurl = "${URL_}"\nenabled = true\n\n[mcp_servers.scrutifai.headers]\nAuthorization = "Bearer ${TOKEN}"\n`);
+    assert.ok(!existsSync(join(ctx.home, '.grok', 'config.toml')));
+    assert.ok(!ctx.lines.some((l) => l.includes('/mcps')), 'with a token there is no sign-in step');
+  } finally { ctx.cleanup(); }
+});
+
+test('Grok Build: a second connect replaces the entry and writes it once', async () => {
+  const ctx = tempCtx();
+  mkdirSync(join(ctx.home, '.grok'), { recursive: true });
+  try {
+    await runConnect(ctx, base(ctx, { tool: 'grok', withToken: true }));
+    await runConnect(ctx, base(ctx, { tool: 'grok' }));
+    assert.equal(read(join(ctx.home, '.grok', 'config.toml')), `[mcp_servers.scrutifai]\nurl = "${URL_}"\nenabled = true\n`);
+  } finally { ctx.cleanup(); }
+});
+
+test('Muse Code: mcpServers.scrutifai in ~/.config/muse/settings.json, other keys kept, and how to sign in', async () => {
+  const ctx = tempCtx();
+  const p = join(ctx.home, '.config', 'muse', 'settings.json');
+  put(p, '{"schema_version": 1, "model": "muse-spark-1.2", "mcpServers": {"other": {"command": "x"}}}');
+  try {
+    const r = await runConnect(ctx, base(ctx));
+    assert.deepEqual(r.find((t) => t.id === 'muse'), { id: 'muse', name: 'Muse Code', ok: true, manual: false, changed: true });
+    assert.deepEqual(json(p), { schema_version: 1, model: 'muse-spark-1.2',
+      mcpServers: { other: { command: 'x' }, scrutifai: { type: 'streamable-http', url: URL_ } } });
+    assert.ok(ctx.lines.some((l) => l.includes('muse mcp login scrutifai')));
+  } finally { ctx.cleanup(); }
+});
+
+test('Muse Code: a new settings file gets schema_version 1, and --with-token puts the header in it', async () => {
+  const ctx = tempCtx();
+  const dir = join(ctx.home, 'xdg');
+  ctx.env.XDG_CONFIG_HOME = dir;
+  mkdirSync(join(dir, 'muse'), { recursive: true });
+  try {
+    await runConnect(ctx, base(ctx, { tool: 'muse', withToken: true }));
+    assert.deepEqual(json(join(dir, 'muse', 'settings.json')), { schema_version: 1,
+      mcpServers: { scrutifai: { type: 'streamable-http', url: URL_, headers: { Authorization: `Bearer ${TOKEN}` } } } });
+    assert.ok(!existsSync(join(ctx.home, '.config', 'muse', 'settings.json')));
+    assert.ok(!ctx.lines.some((l) => l.includes('muse mcp login')), 'with a token there is no sign-in step');
+  } finally { ctx.cleanup(); }
+});
+
+test('Muse Code: a settings file that is not plain JSON is left alone and the step is printed', async () => {
+  const ctx = tempCtx();
+  const p = join(ctx.home, '.config', 'muse', 'settings.json');
+  put(p, '{ // mine\n "schema_version": 1 }');
+  try {
+    const r = await runConnect(ctx, base(ctx, { tool: 'muse' }));
+    assert.deepEqual(r, [{ id: 'muse', name: 'Muse Code', ok: true, manual: true, changed: false }]);
+    assert.equal(read(p), '{ // mine\n "schema_version": 1 }');
+    assert.ok(ctx.lines.some((l) => l.includes(`muse mcp add scrutifai --url ${URL_}`)));
+  } finally { ctx.cleanup(); }
+});
+
+test('--tool takes grok and muse, and neither is found on a PC without them', async () => {
+  const ctx = tempCtx();
+  try {
+    await assert.rejects(runConnect(ctx, base(ctx, { tool: 'nope' })), /grok.*muse/s);
+    assert.equal((await runConnect(ctx, base(ctx))).length, 0);
+  } finally { ctx.cleanup(); }
+});

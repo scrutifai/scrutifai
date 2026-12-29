@@ -1,7 +1,7 @@
 {
   "name": "scrutifai-desktop",
   "productName": "ScrutifAI",
-  "version": "0.3.2",
+  "version": "0.3.4",
   "description": "ScrutifAI on this PC as a desktop app: its own window, icon and installer.",
   "private": true,
   "main": "src/main.js",

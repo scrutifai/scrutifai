@@ -251,3 +251,20 @@ It prints `OK <check>` or `FAIL <check>` lines and exits with the number of fail
 - The server's own texts still say a computer has "many other apps" (`BASICS` in `api/routes/mcp.py`). After this
   work the honest wording is that a computer has LibreOffice, a browser and Python, and that `apps` lists the rest.
 - The dock at the bottom of the desktop shows the base's programs only. A pack does not add its icon.
+
+## 11. Community packs
+
+A community pack is a pack someone outside ScrutifAI made. The public list is the repository `scrutifai/packs`: one
+folder per pack in the same format as section 6, plus an `author` in `pack.json`, and an `index.json` that names every
+file of every pack with its size and sha256 (`tools/make_index.py` there writes it).
+
+- Only a PC's owner adds one, to the computers of their own PC: `npx scrutifai apps add community/<id>`, or the
+  Community page of the app. ScrutifAI's servers never install one.
+- ScrutifAI does not check what a community pack does. The command and the page say so and ask first.
+- The files go to `<install>/community/<id>/` (`cli/src/community.ts`), never into the images folder. Each file must
+  have the size and sha256 the list names, and a plain path inside its pack.
+- From there a community pack is built like any other: its files are copied to `packs/<id>/` of the build folder
+  (section 1) and its `install.sh` runs in a step of the Dockerfile (section 2), after the packs it needs.
+- One of ScrutifAI's own ids always means ScrutifAI's own pack. A community pack is never part of Recommended.
+- A pack that leaves the choice leaves the PC: its folder is deleted after the next build.
+- `SCRUTIFAI_COMMUNITY_PACKS_URL` names the list (`https://` only). Empty switches the list off.

@@ -4,6 +4,7 @@
 //   apps_status {}                                  -> the list of programs, the choice, a build under way
 //   apps_set    { apps: "recommended" | "basic" | [ids] } -> sets the choice and sets the programs up, line by line
 // The page sends ids it was given and nothing else, and reads only the fields named here.
+// A program of the community list that this PC downloaded (community.ts) is in the same list, marked `community`.
 // No React or DOM import, so `node --test` can drive it. The texts are English keys: the page shows them through t().
 import { askPc, progressLine, type ApiFn, type AskOpts, type PcRequest } from './localAgents.ts'
 import type { Line } from './ownTools.ts'
@@ -16,6 +17,8 @@ export const POLL_MS = 10_000
 const LIST_MAX = 200
 // The ids of cli/src/packs.ts PACK_ID. Anything else never becomes a row or part of a request.
 const PLAIN_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
+// Who made a community program: a GitHub name. Anything else is shown as no name.
+const PLAIN_AUTHOR = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/
 const NO_LUCK = 'That did not work. Try again.'
 
 /** Always next to the button. The PC's own sentence (cli/src/helper_apps.ts KEEP). */
@@ -25,6 +28,10 @@ export const BASIC_SAYS = 'A browser, LibreOffice, Python and the everyday tools
 /** Shown for a build under way that has said no line yet. */
 export const BUILDING_NOW = 'The programs are being set up now.'
 export const BASIC_CARD = 'Your computers have the basic programs. Add Blender, GIMP and more.'
+/** The heading over the community programs in "Pick my own": they are not ScrutifAI's own. */
+export const COMMUNITY_HEAD = 'Community programs (not checked for safety by ScrutifAI)'
+/** Recommended and Basic are ScrutifAI's own sets: saving one takes the community programs away, so the page says so. */
+export const COMMUNITY_LEAVES = 'This choice has no community programs. Saving it takes away the ones you installed.'
 
 export type Choice = 'recommended' | 'basic' | 'custom'
 
@@ -39,6 +46,8 @@ export interface Program {
   chosen: boolean // part of the choice, or needed by a program that is
   installed: boolean // on the computers that start from now on
   failed: boolean // chosen, but it could not be installed the last time
+  community: boolean // from the community list: made by someone else, not checked by ScrutifAI
+  author: string // who made a community program, '' when the PC does not say
 }
 
 export interface ProgramsStatus {
@@ -74,6 +83,8 @@ export function statusOf(result: unknown): ProgramsStatus | null {
       chosen: p.chosen === true,
       installed: p.installed === true,
       failed: p.failed === true,
+      community: p.community === true,
+      author: typeof p.author === 'string' && PLAIN_AUTHOR.test(p.author) ? p.author : '',
     })
   }
   const choice = result.choice
@@ -102,7 +113,8 @@ export function recommendedNames(programs: Program[]): string[] {
 }
 
 /** The ids ticked when the list opens: what the status says is chosen. A program that is chosen only because another
- *  needs it is ticked too: the PC works out what needs what, the page does not. */
+ *  needs it is ticked too: the PC works out what needs what, the page does not. Community programs are part of it:
+ *  a list sent without them would take them away. */
 export function picksOf(status: ProgramsStatus): string[] {
   return status.programs.filter((p) => p.chosen).map((p) => p.id)
 }
@@ -119,6 +131,20 @@ export function groupsOf(programs: Program[], query: string): { category: string
     else out.push({ category: p.category, programs: [p] })
   }
   return out
+}
+
+/** ScrutifAI's own programs, and the ones from the community list, each in the PC's order. "Pick my own" shows the
+ *  second group under a heading of its own. */
+export function ownPrograms(programs: Program[]): Program[] {
+  return programs.filter((p) => !p.community)
+}
+export function communityPrograms(programs: Program[]): Program[] {
+  return programs.filter((p) => p.community)
+}
+
+/** Saving this choice would take a community program away: Recommended and Basic never hold one. */
+export function leavesCommunity(status: ProgramsStatus, choice: Choice): boolean {
+  return choice !== 'custom' && status.programs.some((p) => p.community && (p.chosen || p.installed))
 }
 
 /** The `apps_set` request: one of the two words, or the ids that are ticked (an empty list is Basic to the PC). */

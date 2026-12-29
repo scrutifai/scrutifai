@@ -103,7 +103,7 @@ test('opencode with an API key: its own config file, the key and the token only 
     assert.deepEqual(p.args, ['run', '--pure', '--format', 'json', '--model', 'openrouter/qwen/qwen3-coder']);
     assert.deepEqual(p.env, { OPENCODE_CONFIG: file, XDG_CONFIG_HOME: join(s.privDir, 'opencode-w1-config'),
       OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
-      OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_LSP_DOWNLOAD: '1',
+      OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_LSP_DOWNLOAD: '1', npm_config_offline: 'true',
       OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: memberPermission(s.outDir, 'linux') }),
       SCRUTIFAI_AUTH: 'Bearer scr_tok', SCRUTIFAI_LLM_KEY: 'sk-or-secret' });
     assert.deepEqual(p.files.map((f) => f.path), [file]);
@@ -329,6 +329,16 @@ test('opencode with a Scaleway key: Scaleway\'s address and the model written ou
     const again = opencode.plan(ctx, '/x/opencode', setup(ctx, 'scaleway/gpt-oss-120b'));
     assert.equal(JSON.parse(again.files[0].content).provider.scaleway.options.baseURL, 'https://api.scaleway.ai/v1');
     assert.equal(again.probeUrl, 'https://api.scaleway.ai');
+  } finally { ctx.cleanup(); }
+});
+
+test('opencode never installs its plugin package from npm: that install froze every run after about 15 seconds', async () => {
+  const ctx = tempCtx({ platform: 'linux' });
+  try {
+    for (const id of Object.keys(PROVIDERS)) {
+      await saveProvider(ctx, id, { apiKey: 'k-1', model: 'm-1', baseUrl: id === 'custom' ? 'http://10.0.0.5:8080/v1' : undefined });
+      assert.equal(opencode.plan(ctx, '/x/opencode', setup(ctx, `${id}/m-1`)).env.npm_config_offline, 'true', id);
+    }
   } finally { ctx.cleanup(); }
 });
 

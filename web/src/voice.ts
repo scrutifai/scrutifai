@@ -21,7 +21,7 @@ export function joinSpoken(before: string, spoken: string): string {
   return before && !/\s$/.test(before) ? `${before} ${said}` : before + said
 }
 
-export type VoiceProblem = 'blocked' | 'failed' | null
+export type VoiceProblem = 'blocked' | 'failed' | 'busy' | null
 
 /** What to tell the user about a recognition error. Silence and a stop of our own are not problems. */
 export function voiceProblem(error: string): VoiceProblem {

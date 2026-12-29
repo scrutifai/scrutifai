@@ -18,7 +18,7 @@
   Where the parts go, lower case, without a version: ghcr.io/scrutifai
 
 .PARAMETER Version
-  The version they are published under: 0.3.2   Use the version of the CLI package that will download them.
+  The version they are published under: 0.3.4   Use the version of the CLI package that will download them.
 
 .PARAMETER WhatIf
   A dry run: every check is made, every command that would change something is printed, nothing is changed.
@@ -34,8 +34,8 @@
   The file to write. For tests.
 
 .EXAMPLE
-  pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.2 -WhatIf
-  pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.2
+  pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.4 -WhatIf
+  pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.4
 #>
 #Requires -Version 7.0
 param(
@@ -152,9 +152,9 @@ if ($Registry -cnotmatch $RegistryRule -or $Registry.Contains("`n")) {
 }
 if ($Version -cnotmatch $VersionRule -or $Version.Contains("`n")) {
   # the example is the version of the command, which is the plain choice
-  $example = '0.3.2'
+  $example = '0.3.4'
   try { $example = "$((Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'cli' 'package.json') -Raw | ConvertFrom-Json).version)" } catch { }
-  if ($example -cnotmatch $VersionRule) { $example = '0.3.2' }
+  if ($example -cnotmatch $VersionRule) { $example = '0.3.4' }
   Stop-Publish "-Version is not a version. It looks like: $example"
 }
 $found = Get-Command $Docker -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

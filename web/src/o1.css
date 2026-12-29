@@ -287,6 +287,31 @@ a.o1-btn:hover { text-decoration: none; }
 .pr-pick .pr-row-main strong { font-weight: 600; }
 .pr-pick .pr-row-main small { color: var(--o1-ink-2); font-size: 13px; }
 .pr-pick input:disabled { cursor: default; }
+/* Community (/community): programs other people made. The box on top says nobody at ScrutifAI checked them, and is
+   always there. A row is what the list says about a program, then its button. The lines of the PC that installs one
+   show in that program's row. A program that was taken off the list and is still on this PC is a red row. */
+.pr-card.cm-notice { gap: 8px; background: var(--o1-beta-soft); border-color: #f7c77a; }
+.cm-notice p { margin: 0; color: var(--o1-ink); font-weight: 500; }
+.cm-notice a { align-self: flex-start; }
+.pr-list.cm-list li { align-items: flex-start; }
+.cm-list .pr-row-main { gap: 2px; }
+.cm-list .pr-row-main small { overflow-wrap: anywhere; }
+.cm-side { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 6px; }
+.cm-side small { color: var(--o1-ink-2); font-size: 13px; }
+.cm-side small.error, .cm-said small.error { color: var(--bad-ink); }
+.cm-said { display: flex; flex-direction: column; gap: 2px; }
+.cm-said small { color: var(--o1-ink-2); font-size: 13px; font-weight: 400; }
+.cm-said:empty { display: none; }
+.cm-gone { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border: 1px solid var(--o1-danger-line); border-radius: 10px; background: #fef3f2; }
+.cm-gone p { flex: 1 1 320px; margin: 0; color: var(--bad-ink); font-weight: 500; }
+.cm-gone .cm-said { margin-top: 4px; }
+/* The warning box before an install covers the page, as the team page's "Are you still there?" does (team.css
+   .team-idle), in the light look of these pages. */
+.cm-warn { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(16, 24, 40, 0.55); }
+.cm-warn-box { width: min(480px, 100%); padding: 24px; border: 1px solid var(--o1-line); border-radius: 16px; background: #fff; box-shadow: 0 24px 60px rgba(16, 24, 40, 0.3); }
+.cm-warn-box h2 { margin: 0 0 8px; }
+.cm-warn-box p { margin: 0 0 20px; color: var(--o1-ink-2); font-size: 15px; line-height: 1.5; }
+.cm-warn-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .o1-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 
 /* 5. Home, Connect, Plan, Account (product.css): light boxes on the soft page */
@@ -467,7 +492,6 @@ button.team-pin:hover:not(:disabled) { color: var(--o1-ink); }
 .team-chat-tab em { background: var(--o1-primary); }
 .team-voice-btn { background: #fff; border-color: var(--o1-line-strong); box-shadow: var(--o1-sh-sm); }
 .team-voice-btn:hover:not(:disabled) { background: var(--o1-bg-soft); border-color: var(--o1-line-strong); }
-.team-voice-btn.is-on, .team-voice-btn.is-on:hover:not(:disabled) { background: var(--o1-primary); border-color: var(--o1-primary); color: #fff; }
 
 /* files, results, a stopped team */
 .team-saved, .team-saving { color: #8a5a12; }

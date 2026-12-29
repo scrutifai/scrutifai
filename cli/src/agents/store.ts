@@ -124,9 +124,10 @@ export async function writePrivate(ctx: Ctx, path: string, content: string): Pro
  *  for the same address: a key belongs to the address it was saved for. When the address changes, the old key and the
  *  old address's models are dropped. Returns whether an old key was dropped. `defaultBaseUrl` is the provider's own
  *  address when none was ever typed (Ollama, LM Studio). `region` (Amazon Bedrock) replaces the saved one when given:
- *  the key and the models stay (AWS ties only a short-term Bedrock key to one region). */
+ *  the key and the models stay (AWS ties only a short-term Bedrock key to one region). `known`: every model the
+ *  provider has, when it was asked. A saved name that is not one of them is removed. */
 export async function saveProvider(ctx: Ctx, provider: string,
-  v: { apiKey?: string; baseUrl?: string; region?: string; model: string; defaultBaseUrl?: string }): Promise<{ keyDropped: boolean }> {
+  v: { apiKey?: string; baseUrl?: string; region?: string; model: string; defaultBaseUrl?: string; known?: string[] }): Promise<{ keyDropped: boolean }> {
   const all = readKeys(ctx);
   const old = Object.hasOwn(all, provider) ? all[provider] : { models: [] };
   const before = old.baseUrl ?? v.defaultBaseUrl;
@@ -135,7 +136,7 @@ export async function saveProvider(ctx: Ctx, provider: string,
   // not carried over to the address typed now.
   const moved = Boolean(v.baseUrl) && v.baseUrl !== before;
   const apiKey = v.apiKey || (moved ? undefined : old.apiKey);
-  const models = moved ? [] : old.models;
+  const models = moved ? [] : old.models.filter((m) => !v.known || v.known.includes(m));
   const region = v.region || old.region;
   all[provider] = {
     ...(apiKey ? { apiKey } : {}), ...(baseUrl ? { baseUrl } : {}), ...(region ? { region } : {}),

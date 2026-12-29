@@ -390,6 +390,34 @@ function providerOf(ctx: Ctx, payload: Record<string, unknown>) {
     region: def.region ? region || undefined : undefined };
 }
 
+const PROVIDER_ASK_MS = 10_000;
+
+/** Ask a provider with one fixed address (Scaleway) if it takes the key and has the model, before "is ready" is said:
+ *  a client's team died at its first message because a typed name was not one of Scaleway's (2026-12-29). Returns the
+ *  provider's models, or null when it gave no usable answer (down, or reached only through a proxy opencode knows).
+ *  Throws what the page should say when the key or the name is wrong. */
+async function askProvider(fetchFn: typeof fetch, name: string, baseUrl: string, apiKey: string, model: string): Promise<string[] | null> {
+  let known: string[];
+  try {
+    const res = await fetchFn(`${baseUrl}/models`, { signal: AbortSignal.timeout(PROVIDER_ASK_MS), redirect: 'error',
+      headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` } });
+    if (res.status === 401 || res.status === 403) known = [];
+    else {
+      const body = res.ok ? await res.json() as { data?: unknown } : null;
+      if (!Array.isArray(body?.data)) return null;
+      known = body.data.map((m) => (m as { id?: unknown } | null)?.id).filter(isModelId);
+      if (!known.length) return null;
+    }
+  } catch { return null; }
+  if (!known.length) throw new Error(`${name} did not accept that key. Check that you pasted the secret key, and that it may use ${name}'s AI models. If the key is for one project only, choose Another provider and type that project's address: ${baseUrl.replace(/\/v1$/, '/<project id>/v1')}`);
+  if (known.includes(model)) return known;
+  const words = model.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+  const hits = (id: string) => words.filter((w) => id.toLowerCase().includes(w)).length;
+  const best = Math.max(...known.map(hits));
+  throw new Error(`${name} has no model called ${model}. ${best
+    ? `Did you mean one of these? ${known.filter((id) => hits(id) === best).join(', ')}` : `Its models: ${known.join(', ')}`}`);
+}
+
 /** Helper kind `install_agent` {tool: claude|codex|gemini, again?} or {tool: opencode, provider, model, apiKey?,
  *  baseUrl?, region?}. */
 export async function installAgent(payload: Record<string, unknown>, call: HelperCall): Promise<KindResult> {
@@ -403,10 +431,14 @@ export async function installAgent(payload: Record<string, unknown>, call: Helpe
     return signIn(call, tool, await ensureInstalled(call, tool), payload.again === true);
   }
   const p = providerOf(ctx, payload); // before the install: a missing key is said at once
+  const check = Boolean(p.def.keyOnly) && !isFake(ctx, tool.id);
+  const known = check ? await askProvider(call.deps.fetch, p.def.name, p.def.baseUrl!, (p.apiKey ?? readKeys(ctx)[p.id]?.apiKey)!, p.model) : null;
   if (!isFake(ctx, tool.id)) await ensureInstalled(call, tool);
-  const saved = await saveProvider(ctx, p.id, { apiKey: p.apiKey, baseUrl: p.baseUrl, region: p.region, model: p.model, defaultBaseUrl: p.def.baseUrl });
+  const saved = await saveProvider(ctx, p.id, { apiKey: p.apiKey, baseUrl: p.baseUrl, region: p.region, model: p.model, defaultBaseUrl: p.def.baseUrl,
+    known: known ?? undefined });
   return {
-    message: `${p.model} (${p.def.name}) is ready.${saved.keyDropped ? ' The address changed, so the key saved for the old address was removed.' : ''}`,
+    message: check && !known ? `${p.model} (${p.def.name}) is saved. ScrutifAI could not ask ${p.def.name} if the key and the model name are right.`
+      : `${p.model} (${p.def.name}) is ready.${saved.keyDropped ? ' The address changed, so the key saved for the old address was removed.' : ''}`,
     result: { tool: 'opencode', model: `${p.id}/${p.model}` },
   };
 }

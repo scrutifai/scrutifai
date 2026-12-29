@@ -36,9 +36,13 @@ class Settings(BaseSettings):
     # service sets its own values for external_idle_stop, external_max_run_minutes, max_cpu_runs, max_gpu_runs,
     # team_max_gpu, external_gpu, max_output_bytes and team_calls_per_minute (deploy/cloud/install.sh), and
     # hosted/production.py refuses these defaults.
-    idle_minutes: int = 15  # only read while external_idle_stop is on
+    # Both only read while external_idle_stop is on (owner 2026-12-28). A team in which no computer had a call for
+    # idle_warn_minutes shows "Are you still there?" on its page, and is stopped as a whole after idle_minutes
+    # (api/teams.py `idle_clock`, worker/reaper.py `stop_idle_teams`). A computer with no team stops after idle_minutes.
+    idle_minutes: int = 60
+    idle_warn_minutes: int = 30
     # Off: a connected agent's computer (the `external` harness) is never stopped for being idle; the owner ends it.
-    # On: one with no calls for idle_minutes is stopped.
+    # On: a team with no calls on any of its computers for idle_minutes is stopped. One member is never stopped alone.
     external_idle_stop: bool = False
     # Team saving (api/team_continue.py, the open edition): a stopped team's kept files (each computer's home and the
     # shared folder) are removed this many days after its last stop. 0 = kept until the team is deleted.
@@ -79,6 +83,10 @@ class Settings(BaseSettings):
     max_cpu_runs: int = Field(0, ge=0)
     max_gpu_runs: int = Field(0, ge=0)
     queue_enabled: bool = True  # the loop that starts waiting runs
+    # The community list: programs for the computers made by other people, one JSON file the API reads and the
+    # Community page shows (api/community_packs.py). Nothing from it is installed by the server: the open edition's own
+    # PC does that. An empty value (SCRUTIFAI_COMMUNITY_PACKS_URL=) turns the list off.
+    community_packs_url: str = "https://raw.githubusercontent.com/scrutifai/packs/main/index.json"
 
     file_link_secret: str | None = None
     web_url: str = "http://localhost:5173"

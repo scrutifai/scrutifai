@@ -1,10 +1,12 @@
 import type { NavItem, WebAddon } from '../addon/types.ts'
 
-// The core pages in the app bar (App.tsx routes them). Callers translate the labels with t().
+// The core pages in the app bar (App.tsx routes them). Callers translate the labels with t(). Community is in both
+// editions: it lists the programs other people made (pages/Community.tsx), and only the open edition installs them.
 export const CORE_NAV: readonly NavItem[] = [
   { to: '/', label: 'Home' },
   { to: '/connect', label: 'Connect' },
   { to: '/account', label: 'Account' },
+  { to: '/community', label: 'Community' },
 ]
 
 // Pages only the open edition has. The core holds them, and they show when the add-on lists them: the open

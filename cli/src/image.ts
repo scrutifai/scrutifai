@@ -20,8 +20,9 @@ import { MIXED, publicCertificate } from './cert.ts';
 import { badName, dk, lastLines } from './docker.ts';
 import { downloadParts } from './download.ts';
 import type { Ctx } from './env.ts';
+import { pruneCommunity } from './community.ts';
 import { BASE_NAME,
-  ChoiceError, findPack, imagesDir, loadPacks, PACK_ID, readFragments, renderDockerfile, resolveChoice, sayable, sizeText,
+  allPacks, ChoiceError, findPack, imagesDir, PACK_ID, readFragments, renderDockerfile, resolveChoice, sayable, sizeText,
   type Choice, type Pack, type Packs,
 } from './packs.ts';
 import { partName, releaseOf } from './release.ts';
@@ -237,8 +238,9 @@ export class BuildWatch {
 interface ContextFile { rel: string; from: string }
 
 /** The files of the build folder's packs/ part: lib.sh, finish.sh and every file of the chosen packs. Only plain
- *  files and folders: a link could point at any file of this PC, the private key included. */
-function contextFiles(images: string, packIds: string[]): ContextFile[] {
+ *  files and folders: a link could point at any file of this PC, the private key included. One of ScrutifAI's own
+ *  packs is read from the images folder, a community pack from the folder it was downloaded to (`Pack.dir`). */
+function contextFiles(images: string, packIds: string[], packs: Packs): ContextFile[] {
   const files: ContextFile[] = ['lib.sh', 'finish.sh'].map((f) => ({ rel: `packs/${f}`, from: join(images, 'packs', f) }));
   for (const id of packIds) {
     if (!PACK_ID.test(id)) throw new ChoiceError('There is no program pack called that name.');
@@ -258,7 +260,7 @@ function contextFiles(images: string, packIds: string[]): ContextFile[] {
         files.push({ rel: `${rel}/${name}`, from });
       }
     };
-    walk(join(images, 'packs', id), `packs/${id}`, 0);
+    walk(packs.get(id)?.dir ?? join(images, 'packs', id), `packs/${id}`, 0);
   }
   return files;
 }
@@ -427,7 +429,7 @@ export async function ensureImage(ctx: Ctx, docker: string, inst: ImageInstall, 
   if (namedBase && !BASE_NAME.test(namedBase)) return no([badName('SCRUTIFAI_DESKTOP_BASE_IMAGE')]);
   const images = imagesDir(ctx);
   if (!images) return no([SAY.noList]);
-  const packs = loadPacks(join(images, 'packs'));
+  const packs = allPacks(images, inst.dir);
   let state = readApps(inst.dir);
   // A saved choice may name a program that a newer ScrutifAI no longer has. It is left out, said once and saved, so
   // the start goes on with the rest.
@@ -493,7 +495,7 @@ export async function ensureImage(ctx: Ctx, docker: string, inst: ImageInstall, 
       : no([(o.inApp ? SAY.badCertApp : SAY.badCert)(dir)], undefined, SAY.badCertPage);
   }
   try {
-    files = contextFiles(images, wanted);
+    files = contextFiles(images, wanted, packs);
     dockerfile = renderDockerfile(base, wanted, fragments.certificate, fragments.finish);
   } catch (e) {
     if (e instanceof ChoiceError) return no([e.message]);
@@ -505,6 +507,7 @@ export async function ensureImage(ctx: Ctx, docker: string, inst: ImageInstall, 
   const current = oldId !== null && state.built?.hash === hash && state.built.id === oldId && !(o.retry && state.built.failed.length);
   if (current) {
     if (o.apps !== undefined || state.choice === undefined) saveApps(inst.dir, { ...state, choice });
+    if (o.apps !== undefined) pruneCommunity(inst.dir, wanted);
     return { ok: true, built: false, choice, installed: state.built!.packs, failed: state.built!.failed };
   }
   if (buildUnderWay(inst.dir)) return no([SAY.busy]);
@@ -564,6 +567,8 @@ export async function ensureImage(ctx: Ctx, docker: string, inst: ImageInstall, 
     const built: Built = { hash, packs: now, failed, at: new Date().toISOString(), ground };
     if (newId !== null && IMAGE_ID.test(newId)) built.id = newId;
     saveApps(inst.dir, { choice, built });
+    // A new choice was built: the community packs that are no longer part of it leave this PC.
+    if (o.apps !== undefined) pruneCommunity(inst.dir, wanted);
     await removeOld(ctx, docker, oldId, newId);
     tell(SAY.done(now.map(nameOf)));
     return { ok: true, built: true, choice, installed: now, failed };

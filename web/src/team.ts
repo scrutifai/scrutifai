@@ -103,6 +103,23 @@ export interface TeamFeed {
   setup?: TeamSetup | null // auto start and the allowed models
   limits?: TeamLimits | null // your own PC only: how big a team may be here (ScrutifAI's servers send none)
   repos?: string[] // the open edition: the team's GitHub repositories as owner/name (github.ts)
+  idle?: TeamIdle | null // set once nothing happened in the team for the warning time: the page asks (StillThere)
+}
+
+// Only where idle teams are stopped (ScrutifAI's servers): whole minutes with no call on any computer of the team, and
+// the minutes left until the whole team is stopped. Counted on the server.
+export interface TeamIdle {
+  minutes: number
+  left: number
+}
+
+/** The sentence under "Are you still there?". */
+export function idleText(idle: TeamIdle): { key: string; vars: Record<string, number> } {
+  const vars = { minutes: idle.minutes, left: idle.left }
+  if (idle.left <= 1) {
+    return { key: 'Nothing has happened in this team for {minutes} minutes. It stops within a minute. Its files are saved.', vars }
+  }
+  return { key: 'Nothing has happened in this team for {minutes} minutes. It stops in {left} minutes. Its files are saved.', vars }
 }
 
 // GET /teams/{id}/files
@@ -276,10 +293,27 @@ export const TEAM_STRINGS = [
   'Saved copy',
   // voice mode (ws-n, components/team/VoiceMode.tsx)
   'Voice mode',
-  'Stop voice mode',
-  'Stop reading',
+  'End voice chat',
+  'Voice chat ended because you left this page.',
+  'Voice chat ended because nobody was talking.',
+  'Voice chat with {name} ended.',
   'Start speaking',
   'To {name}',
+  'Sending',
+  'Keep talking to add more',
+  'Getting ready to listen',
+  'Talk to the team. Your message goes when you finish, and replies are read aloud. Your voice stays on this device.',
+  'Talk to the team. Your message goes when you finish, and replies are read aloud. Your voice goes to our servers to be turned into text, and we do not keep it.',
+  'Your voice goes to our servers to be turned into text. We do not keep it.',
+  'Voice chat is full right now. Please type, or try again later.',
+  'Send after',
+  'You are talking to AI, and the voices you hear are made by AI.',
+  'Who made the voices',
+  'A short pause',
+  'A normal pause',
+  'A long pause',
+  'I say "send"',
+  'Say "send" or press Enter when you are done.',
   'Talk to the team. A pause sends what you said, and replies are read aloud. Your browser sends your voice to its maker to turn it into text.',
   'The microphone is blocked. Allow it in your browser settings.',
   'Voice typing is not working right now. Please type instead.',

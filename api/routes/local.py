@@ -94,6 +94,8 @@ CONNECT_TOOL_NAMES = {
     "vscode": "VS Code",
     "windsurf": "Windsurf",
     "opencode": "opencode",
+    "grok": "Grok Build",
+    "muse": "Muse Code",
 }
 UNKNOWN_TOOL = "ScrutifAI does not know that tool."
 # The end of the name of a token made here for a tool, as the Connect page lists it: "Codex (added by ScrutifAI)".

@@ -5,6 +5,7 @@ import {
   CLOUD_ENTRY,
   HOW_TO_AGENT,
   LINK_LEAD,
+  PLANS_URL,
   cloudLink,
   cloudText,
   connectToCloud,
@@ -64,7 +65,12 @@ export default function MoreComputers() {
         <h2>{t('What changes')}</h2>
         <ul className="pr-steps">
           <li>{t('The extra computers run on our servers, not on this PC.')}</li>
-          <li>{t('Computers on our servers need a paid plan. Computers on this PC stay free.')}</li>
+          <li>
+            {t('Computers on our servers need a paid plan. Computers on this PC stay free.')}{' '}
+            <a href={PLANS_URL} target="_blank" rel="noopener noreferrer" data-track="See plans">
+              {t('See plans')}
+            </a>
+          </li>
           <li>{t('Your files go to our servers only for the computers that run there. Everything else stays on this PC.')}</li>
           <li>{t('Your AI tools on this PC get a new entry, {entry}, and the sign-in is saved in their settings.', { entry: CLOUD_ENTRY })}</li>
         </ul>

@@ -7,6 +7,7 @@ import {
   CLOUD_STRINGS,
   LINK_LEAD,
   NOT_PICKED_UP_MS,
+  PLANS_URL,
   SERVERS_WEB,
   SERVER_WAIT_MS,
   cloudLink,
@@ -246,6 +247,16 @@ test('Connected is remembered in this browser, so the page still says it after a
   rememberConnected(broken)
 })
 
+test('the plans link opens the plan page of the servers in a new tab, and nothing is paid for in this app', () => {
+  assert.equal(PLANS_URL, 'https://app.scrutifai.com/plan')
+  const page = read('./pages/MoreComputers.tsx')
+  assert.match(page, /<a href=\{PLANS_URL\} target="_blank" rel="noopener noreferrer"/)
+  for (const l of ['tr', 'ur', 'ar-PS', 'ar-SD', 'so']) {
+    const words = JSON.parse(read(`./locales/${l}.json`)) as Record<string, string>
+    assert.ok(words['See plans'], l)
+  }
+})
+
 test('the page names the entry the agent uses: scrutifai-cloud', () => {
   assert.equal(CLOUD_ENTRY, 'scrutifai-cloud')
   assert.ok(CLOUD_STRINGS.includes('Ask your agent to use {entry}. It has the same tools as scrutifai, on our servers.'))
@@ -258,6 +269,7 @@ const PAGE_STRINGS = [
   'What changes',
   'The extra computers run on our servers, not on this PC.',
   'Computers on our servers need a paid plan. Computers on this PC stay free.',
+  'See plans',
   'Your files go to our servers only for the computers that run there. Everything else stays on this PC.',
   'Your AI tools on this PC get a new entry, {entry}, and the sign-in is saved in their settings.',
   'Connect to ScrutifAI servers',
@@ -317,7 +329,7 @@ test('open edition: More computers is in the app bar after the core pages, and i
 
 test('hosted edition: an add-on that does not list the page has no More computers entry and no such page', () => {
   const hosted = { nav: [{ to: '/plan', label: 'Plan' }] }
-  assert.deepEqual(navItems(hosted).map((n) => n.to), ['/', '/connect', '/account', '/plan'])
+  assert.deepEqual(navItems(hosted).map((n) => n.to), ['/', '/connect', '/account', '/community', '/plan'])
   assert.equal(isOpenPage(hosted, '/more-computers'), false)
   assert.equal(isOpenPage({}, '/more-computers'), false)
 })
@@ -408,6 +420,6 @@ test('the page shows the link as a link that opens in a new tab, with its own wo
   assert.match(page, /\{link && \(/)
   assert.match(page, /t\(LINK_LEAD\)/)
   assert.match(page, /<a href=\{link\} target="_blank" rel="noopener noreferrer">\s*\{link\}\s*<\/a>/)
-  assert.equal((page.match(/<a /g) ?? []).length, 1, 'the one link on the page')
+  assert.equal((page.match(/<a /g) ?? []).length, 2, 'two links on the page: this one and the plans link')
   assert.ok(CLOUD_STRINGS.includes(LINK_LEAD), 'the words before the link are translated')
 })

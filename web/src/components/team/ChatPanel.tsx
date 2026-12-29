@@ -12,7 +12,7 @@ import { channelMembers, isChannel, isTree, pinsFor, treeTimeline } from '../../
 import TreeTabs from './TreeTabs'
 import { useVoice } from '../../useVoice'
 import { useVoiceChat } from '../../useVoiceChat'
-import { VoiceBar, VoiceButton, VoiceProblem, type VoiceShown } from './VoiceMode'
+import { VoiceAiNote, VoiceBar, VoiceButton, VoiceEndedNote, VoiceProblem, VoiceSendWhen, type VoiceShown } from './VoiceMode'
 import { joinSpoken } from '../../voice'
 import ProposalCard from './ProposalCard'
 import { Dots } from './ScreenCard'
@@ -249,8 +249,8 @@ export default function ChatPanel({
     void addFiles(list.map((file) => ({ file }))) // a folder's files carry webkitRelativePath
   }
   const chat = useVoiceChat({ feed, tab, text, setText, send: (words, to) => send(words, true, to) })
-  const { look, partner, toggle: voiceOff, bargeIn } = chat
-  const shownVoice: VoiceShown | null = useMemo(() => (look.kind === 'off' ? null : { look, tab: partner, onOff: voiceOff, onBargeIn: bargeIn }), [look, partner, voiceOff, bargeIn])
+  const { look, partner, toggle: voiceOff } = chat
+  const shownVoice: VoiceShown | null = useMemo(() => (look.kind === 'off' ? null : { look, tab: partner, onOff: voiceOff }), [look, partner, voiceOff])
   const voiceUp = useRef(onVoice)
   useEffect(() => {
     voiceUp.current = onVoice
@@ -348,6 +348,9 @@ export default function ChatPanel({
         <input ref={folderPicker} type="file" multiple hidden onChange={(e) => picked(e.target)} />
       </div>
       <VoiceProblem chat={chat} />
+      <VoiceEndedNote chat={chat} />
+      <VoiceSendWhen chat={chat} />
+      <VoiceAiNote chat={chat} />
       {shownVoice && !screen && <VoiceBar v={shownVoice} docked />}
       <div className="team-input">
         <div className="team-input-box">
@@ -364,7 +367,7 @@ export default function ChatPanel({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
-                void send()
+                if (!chat.sendNow()) void send()
               }
             }}
           />

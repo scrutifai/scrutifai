@@ -6,6 +6,7 @@ import { CORE_NAV, isOpenPage } from './lib/coreNav.ts'
 import Home from './pages/Home'
 import Connect from './pages/Connect'
 import Account from './pages/Account'
+import Community from './pages/Community'
 import MoreComputers from './pages/MoreComputers'
 import Programs from './pages/Programs'
 import { OPEN_EDITION } from './addon/open.ts'
@@ -102,8 +103,9 @@ export default function App({ session }: { session: Session }) {
   const teamPage = path.match(/^\/teams\/([0-9a-fA-F-]+)$/)
   if (teamPage && signedIn) return <TeamView key={teamPage[1]} id={teamPage[1]} />
 
-  // Home, Connect and Account: the O1 frame (components/product/Frame.tsx). In the open edition, More computers too,
-  // and Programs on the PC that runs ScrutifAI (signed in, at an address on the PC itself).
+  // Home, Connect, Account and Community: the O1 frame (components/product/Frame.tsx). In the open edition, More
+  // computers too, and Programs on the PC that runs ScrutifAI (signed in, at an address on the PC itself). Community
+  // is told whether this is that PC: only there it can install.
   const thisPc = onThisPc(OPEN_EDITION, signedIn, location.origin)
   const openPage = isOpenPage(addon, path, thisPc)
   if (openPage || CORE_NAV.some((n) => n.to === path)) {
@@ -119,6 +121,8 @@ export default function App({ session }: { session: Session }) {
           <Connect signedIn={signedIn} />
         ) : path === '/account' && signedIn ? (
           <Account email={email} signOut={signOut} />
+        ) : path === '/community' && signedIn ? (
+          <Community onThisPc={thisPc} />
         ) : (
           <Home signedIn={signedIn} />
         )}

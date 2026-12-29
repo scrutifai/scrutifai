@@ -28,6 +28,9 @@ NO_FRAME_HEADERS = {"Content-Security-Policy": "frame-ancestors 'none'", "X-Fram
 # Browsers check the page on every visit. Script and style names change with their content, so those are kept.
 PAGE_CACHE = "no-cache"
 ASSET_CACHE = "public, max-age=31536000, immutable"
+# Voice mode listens in the browser (web/src/listener), and a browser gives several threads only to a page and a worker
+# script that carry these two. Pictures from other sites still load, without cookies.
+THREADS = {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "credentialless"}
 
 
 def _api_only(path: str) -> bool:
@@ -70,10 +73,14 @@ class WebApp:
         if not _api_only(path):
             f = self._file(path)
             if f is not None:
-                headers = {"Cache-Control": ASSET_CACHE} if path.startswith("/assets/") else {}
+                headers = dict(THREADS)
+                if path.startswith("/assets/"):
+                    headers["Cache-Control"] = ASSET_CACHE
+                elif path.startswith("/voice-files/"):  # a new version keeps the name
+                    headers["Cache-Control"] = PAGE_CACHE
                 return await FileResponse(f, headers=headers)(scope, receive, send)
         if self._page(scope):  # GET or HEAD: a HEAD gets the page's headers
-            headers = {"Cache-Control": PAGE_CACHE, **(NO_FRAME_HEADERS if path in NO_FRAME else {})}
+            headers = {"Cache-Control": PAGE_CACHE, **THREADS, **(NO_FRAME_HEADERS if path in NO_FRAME else {})}
             return await FileResponse(self.index, media_type="text/html", headers=headers)(scope, receive, send)
         return await self.api(scope, receive, send)
 

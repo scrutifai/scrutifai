@@ -2,14 +2,18 @@
 // is installed, `apps add <name>` and `apps remove <name>` change the choice and build this PC's own desktop image
 // again (image.ts). The same list goes to the app's own page (helper_apps.ts, `appsStatus`).
 //
+// `apps community` lists the programs other people made (the community list, community.ts), and
+// `apps add community/<name>` downloads one and adds it, after a warning the person has to answer with yes.
+//
 // A computer that is running keeps the image it started from: Docker does not change a running container. The next
 // computer starts from the new image. The commands say so.
 import { certState } from './cert.ts';
+import { CommunityError, downloadPack, fetchList, LIST_PAGE, listUrl, SAY as COMMUNITY_SAY, wantedFrom, type Net } from './community.ts';
 import type { Ctx } from './env.ts';
 import { dk } from './docker.ts';
 import { buildUnderWay, ensureImage, imageThere, LOCAL_IMAGE, packLine, readApps, SAY as IMAGE_SAY, type AppsState } from './image.ts';
 import { dockerReady, NOT_SET_UP, readInstall, type Install } from './local.ts';
-import { ChoiceError, findPack, imagesDir, loadPacks, PACK_ID, resolveChoice, sayable, type Choice, type Pack, type Packs } from './packs.ts';
+import { allPacks, ChoiceError, findPack, imagesDir, PACK_ID, resolveChoice, sayable, sizeText, type Choice, type Pack, type Packs } from './packs.ts';
 import { join } from 'node:path';
 
 export const SAY = {
@@ -21,7 +25,13 @@ export const SAY = {
   notChosen: (name: string) => `${name} is not one of your programs.`,
   needed: (by: Pack, name: string) => `${by.name} needs ${name}. Remove ${by.name} first: npx scrutifai apps remove ${by.id}`,
   noName: (verb: string) => `Give the name of a program, for example: npx scrutifai apps ${verb} beta`,
-  usage: 'The apps command takes add or remove, or nothing for the list: npx scrutifai apps',
+  usage: 'The apps command takes add, remove or community, or nothing for the list: npx scrutifai apps',
+  communityHead: 'Community programs (not checked for safety by ScrutifAI)',
+  more: 'More programs, made by other people: npx scrutifai apps community',
+  listHead: 'Programs made by other people (the community list).',
+  listNotice: 'ScrutifAI has not checked them for safety. They work on your own PC only.',
+  listEmpty: 'There are no community programs yet.',
+  takenOff: (name: string, id: string, reason: string) => `${name} was taken off the community list: ${reason}${/[.!?]$/.test(reason) ? '' : '.'} Remove it unless you trust it: npx scrutifai apps remove ${id}`,
   always: 'Every computer also has a browser, LibreOffice, Python and the everyday tools.',
   dockerStopped: 'Docker is not running on this PC. Start Docker, then choose the programs of your computers.',
   goneOff: (id: string) => `${id} is no longer in ScrutifAI's list. It was taken off your choice.`,
@@ -42,6 +52,10 @@ export interface PackStatus {
   installed: boolean;
   /** Chosen, but it could not be installed the last time. */
   failed: boolean;
+  /** From the community list: made by someone else, not checked by ScrutifAI. */
+  community: boolean;
+  /** Who added a community pack to the list. '' for ScrutifAI's own packs. */
+  author: string;
 }
 
 export interface AppsStatus {
@@ -60,7 +74,9 @@ export interface AppsStatus {
   packs: PackStatus[];
 }
 
-const ordered = (packs: Packs): Pack[] => [...packs.values()].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+// ScrutifAI's own packs first, then the community packs this PC has: each by kind and then by name.
+const ordered = (packs: Packs): Pack[] => [...packs.values()].sort((a, b) => Number(Boolean(a.community)) - Number(Boolean(b.community))
+  || a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
 const kindOf = (c: Choice | undefined): AppsStatus['choice'] => (c === undefined ? null : Array.isArray(c) ? (c.length ? 'custom' : 'basic') : c);
 /** The packs of a saved choice. A choice that no longer fits the packs (a pack was taken away) counts as none. */
 function wantedOf(choice: Choice | undefined, packs: Packs): string[] {
@@ -73,8 +89,8 @@ interface Look { packs: Packs; inst: Install | null; state: AppsState; reason: s
 /** The packs, the install and its saved choice, with the reason when the choice cannot be changed here. */
 function look(ctx: Ctx): Look {
   const images = imagesDir(ctx);
-  const packs = images ? loadPacks(join(images, 'packs')) : new Map<string, Pack>();
   const inst = readInstall(ctx);
+  const packs = images ? allPacks(images, inst?.dir) : new Map<string, Pack>();
   const own = inst ? ownImageOf(inst) : null;
   const reason = !images ? IMAGE_SAY.noList : !inst ? NOT_SET_UP : own ? SAY.ownImage(own) : '';
   return { packs, inst, state: inst && !own ? readApps(inst.dir) : {}, reason };
@@ -101,6 +117,7 @@ export async function appsStatus(ctx: Ctx): Promise<AppsStatus> {
     packs: ordered(packs).map((p) => ({
       id: p.id, name: p.name, summary: p.summary, category: p.category, size_mb: p.sizeMb, recommended: p.recommended,
       tested: p.tested, needs: p.needs, chosen: wanted.has(p.id), installed: installed.has(p.id), failed: failed.has(p.id) && !installed.has(p.id),
+      community: Boolean(p.community), author: p.author ?? '',
     })),
   };
 }
@@ -117,7 +134,8 @@ async function list(ctx: Ctx): Promise<number> {
   let category = '';
   const seen = new Set<string>();
   for (const p of s.packs) {
-    if (p.category !== category) { category = p.category; ctx.out(category); }
+    const head = p.community ? SAY.communityHead : p.category;
+    if (head !== category) { category = head; ctx.out(category); }
     const mark = p.installed ? 'installed' : p.failed ? 'failed' : p.chosen ? 'chosen' : '';
     seen.add(mark);
     ctx.out(`  ${mark.padEnd(9)}  ${p.id.padEnd(width)}  ${packLine(packs.get(p.id)!, packs)}`);
@@ -127,20 +145,115 @@ async function list(ctx: Ctx): Promise<number> {
   if (!s.available) { ctx.out(s.reason === NOT_SET_UP ? SAY.notSetUpYet : s.reason); return 0; }
   ctx.out('Add a program:     npx scrutifai apps add <name>');
   ctx.out('Remove a program:  npx scrutifai apps remove <name>');
+  ctx.out(SAY.more);
   if (seen.has('failed')) ctx.out('"failed" programs could not be installed the last time. Try one again with: npx scrutifai apps add <name>');
   if (seen.has('chosen')) ctx.out('"chosen" programs are set up the next time ScrutifAI starts: npx scrutifai start');
   if (s.building) ctx.out(`The programs are being set up now${s.building.line ? `: ${s.building.line}` : '.'}`);
   return 0;
 }
 
-/** `scrutifai apps [add|remove <name>...]`. The exit code: 0 when the computers have what was asked. */
-export async function appsCommand(ctx: Ctx, args: string[], o: { signal?: AbortSignal } = {}): Promise<number> {
-  const [verb, ...names] = args;
+export interface AppsOptions {
+  signal?: AbortSignal;
+  /** `--yes`: the warning of a community program is shown, and not asked about. */
+  yes?: boolean;
+  /** A stand-in for the network (tests). */
+  fetch?: typeof fetch;
+}
+
+const FROM_LIST = /^community\//i;
+
+/** `apps community`: the community list, with what this PC has of it. It changes nothing. */
+async function communityList(ctx: Ctx, o: AppsOptions): Promise<number> {
+  const { packs, inst } = look(ctx);
+  const net: Net = { fetch: o.fetch, signal: o.signal };
+  let found: Awaited<ReturnType<typeof fetchList>>;
+  try {
+    const url = listUrl(ctx.env, inst?.env);
+    if (!url) { ctx.out(COMMUNITY_SAY.off); return 1; }
+    found = await fetchList(url, net);
+  } catch (e) {
+    if (!(e instanceof CommunityError)) throw e;
+    ctx.out(e.message);
+    return 1;
+  }
+  const s = await appsStatus(ctx);
+  const mine = new Map(s.packs.filter((p) => p.community).map((p) => [p.id, p]));
+  ctx.out(SAY.listHead);
+  ctx.out(SAY.listNotice);
+  ctx.out('');
+  // One of ScrutifAI's own names is never a community program, whatever the list says.
+  const entries = [...found.packs.values()].filter((e) => !packs.has(e.id) || packs.get(e.id)!.community)
+    .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  if (!entries.length) ctx.out(SAY.listEmpty);
+  const width = Math.max(0, ...entries.map((e) => e.id.length));
+  let category = '';
+  for (const e of entries) {
+    if (e.category !== category) { category = e.category; ctx.out(category); }
+    const have = mine.get(e.id);
+    const mark = have?.installed ? 'installed' : have?.failed ? 'failed' : have?.chosen ? 'chosen' : '';
+    const size = sizeText(e.sizeMb);
+    ctx.out(`  ${mark.padEnd(9)}  ${e.id.padEnd(width)}  ${e.name}${size ? ` (${size})` : ''}${e.summary ? `: ${e.summary}` : ''}`
+      + `${e.author ? ` By ${e.author}.` : ''}${e.needs.length ? ` Needs ${e.needs.join(' and ')}.` : ''}${e.tested ? '' : ' Not tested yet, it may fail.'}`);
+  }
+  for (const [id, p] of mine) {
+    if (found.removed.has(id)) { ctx.out(''); ctx.out(SAY.takenOff(p.name, id, found.removed.get(id)!)); }
+  }
+  ctx.out('');
+  ctx.out('Add one:     npx scrutifai apps add community/<name>');
+  ctx.out('Remove one:  npx scrutifai apps remove <name>');
+  ctx.out(`The list, and how to add a program of your own: ${LIST_PAGE}`);
+  return 0;
+}
+
+/** Download the community packs `ids` (and the community packs they need) into this install, after the warning and a
+ *  yes. False: nothing was downloaded, and the reason was said. */
+async function addFromList(ctx: Ctx, inst: Install, packs: Packs, ids: string[], o: AppsOptions): Promise<boolean> {
+  const net: Net = { fetch: o.fetch, signal: o.signal };
+  try {
+    const url = listUrl(ctx.env, inst.env);
+    if (!url) { ctx.out(COMMUNITY_SAY.off); return false; }
+    const found = await fetchList(url, net);
+    const entries = wantedFrom(found, ids, packs);
+    const authors = [...new Set(entries.map((e) => e.author).filter(Boolean))];
+    for (const line of COMMUNITY_SAY.warning(entries.map((e) => e.name), authors)) ctx.out(line);
+    if (!o.yes) {
+      if (!ctx.ask) { ctx.out(COMMUNITY_SAY.nobodyToAsk(ids)); return false; }
+      const answer = await ctx.ask(COMMUNITY_SAY.question);
+      if (answer === null || answer.trim().toLowerCase() !== 'yes') { ctx.out(COMMUNITY_SAY.notNow); return false; }
+    }
+    for (const e of entries) {
+      ctx.out(COMMUNITY_SAY.getting(e.name));
+      await downloadPack(found, e, inst.dir, net);
+    }
+    return true;
+  } catch (e) {
+    if (!(e instanceof CommunityError)) throw e;
+    ctx.out(e.message);
+    return false;
+  }
+}
+
+/** `scrutifai apps [add|remove <name>... | community]`. The exit code: 0 when the computers have what was asked. */
+export async function appsCommand(ctx: Ctx, args: string[], o: AppsOptions = {}): Promise<number> {
+  const [verb, ...given] = args;
   if (verb === undefined) return list(ctx);
+  if (verb === 'community' && !given.length) return communityList(ctx, o);
   if (verb !== 'add' && verb !== 'remove') { ctx.out(SAY.usage); return 1; }
-  if (!names.length) { ctx.out(SAY.noName(verb)); return 1; }
-  const { packs, inst, state, reason } = look(ctx);
+  if (!given.length) { ctx.out(SAY.noName(verb)); return 1; }
+  const first = look(ctx);
+  const { inst, state, reason } = first;
   if (reason || !inst) { ctx.out(reason); return 1; }
+  // `community/<id>`: a program from the community list. To add one it is downloaded first, then it is a pack of
+  // this PC like the others. To remove one the prefix means nothing more than the name.
+  const fromList = [...new Set(given.filter((n) => FROM_LIST.test(n.trim())).map((n) => n.trim().slice('community/'.length).toLowerCase()))];
+  const names = given.map((n) => (FROM_LIST.test(n.trim()) ? n.trim().slice('community/'.length) : n));
+  let packs = first.packs;
+  if (verb === 'add' && fromList.length) {
+    const bad = fromList.find((id) => !PACK_ID.test(id));
+    if (bad !== undefined) { ctx.out(IMAGE_SAY.unknown(sayable(bad))); return 1; }
+    if (!await addFromList(ctx, inst, packs, fromList, o)) return 1;
+    packs = look(ctx).packs;
+  }
   const asked: Pack[] = [];
   // remove: an id that is in the saved choice but no longer in the list (a newer ScrutifAI dropped the program)
   const gone: string[] = [];
@@ -163,7 +276,8 @@ export async function appsCommand(ctx: Ctx, args: string[], o: { signal?: AbortS
   let next: Choice | undefined = state.choice;
   let retry = false;
   if (verb === 'add') {
-    const there = asked.filter((p) => installed.has(p.id));
+    // A community program that was just downloaded again may have new files: the build decides, not this list.
+    const there = asked.filter((p) => installed.has(p.id) && !fromList.includes(p.id));
     for (const p of there) ctx.out(SAY.already(p.name));
     if (there.length === asked.length) return 0;
     const fresh = asked.filter((p) => !now.includes(p.id)).map((p) => p.id);
@@ -202,5 +316,6 @@ export async function appsCommand(ctx: Ctx, args: string[], o: { signal?: AbortS
     return 1;
   }
   if (r.built) ctx.out(SAY.keep);
+  else if (verb === 'add') for (const p of asked) if (fromList.includes(p.id) && r.installed.includes(p.id)) ctx.out(SAY.already(p.name));
   return verb === 'add' && asked.some((p) => r.failed.includes(p.id)) ? 1 : 0;
 }

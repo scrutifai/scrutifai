@@ -82,7 +82,7 @@ async def test_max_duration_stops(db):
 
 async def test_idle_stops_only_when_agent_not_busy(db):
     hub = FakeHub()
-    stale = NOW - timedelta(minutes=16)
+    stale = NOW - timedelta(minutes=settings.idle_minutes + 1)
     idle = await make_run(db, last_activity_at=stale)
     busy = await make_run(db, last_activity_at=stale, agent_busy=True)
     done = await reap_once(db, hub, NOW)

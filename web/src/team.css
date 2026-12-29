@@ -359,7 +359,7 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
 
 /* Voice mode (components/team/VoiceMode.tsx, voiceLook.ts; mockup o2b.html). A round button next to "Chat". On the
    big screen: a gradient ring behind the card, so only its edge shows, and a slim bar along the screen's bottom edge.
-   Nothing dims or covers the middle of the screen, and nothing takes a click except the small mic (.vm-stop). */
+   Nothing dims or covers the middle of the screen, and nothing takes a click except the red square (.vm-stop). */
 @property --vm-a { syntax: '<angle>'; inherits: false; initial-value: 30deg; }
 @property --vm-c1 { syntax: '<color>'; inherits: true; initial-value: rgb(91, 155, 255); }
 @property --vm-c2 { syntax: '<color>'; inherits: true; initial-value: rgb(56, 214, 255); }
@@ -371,11 +371,12 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
   transition: background 0.3s, border-color 0.3s, color 0.3s, box-shadow 0.3s;
 }
 .team-voice-btn:hover:not(:disabled) { background: var(--tp-raise); border-color: var(--tp-line-2); }
-.team-voice-btn.is-on, .team-voice-btn.is-on:hover:not(:disabled) { background: var(--tp-blue-bg); border-color: var(--tp-blue); color: #fff; box-shadow: 0 0 0 4px rgba(var(--vm-tint), 0.2); }
-.team-voice-btn.is-on::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid rgba(var(--vm-tint), 0.5); animation: vm-ping 1.8s ease-out infinite; pointer-events: none; }
-.team-voice-btn.is-on.is-speaking, .team-voice-btn.is-on.is-speaking:hover:not(:disabled) { background: rgba(var(--vm-tint), 0.22); border-color: rgb(var(--vm-tint)); color: rgb(var(--vm-tint)); }
+/* on: a red square that stops it, the same as in the bar */
+.team-page button.team-voice-btn.is-on, .team-page button.team-voice-btn.is-on:hover:not(:disabled) { background: rgba(217, 45, 32, 0.1); border-color: #d92d20; color: #d92d20; }
+.team-page button.team-voice-btn.is-on:hover:not(:disabled) { background: rgba(217, 45, 32, 0.2); }
+.team-page button.team-voice-btn.is-on svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
+.team-voice-ended, .team-voice-note { margin: 0; padding: 8px 16px 0; color: var(--tp-muted); font-size: 12px; }
 .team-page .team-chat-head .team-voice-btn { margin-inline-end: auto; } /* beside "Chat", not centred in the header */
-@keyframes vm-ping { from { transform: scale(0.9); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
 
 /* the ring: two layers behind the big card, a crisp edge and a soft halo that breathes */
 .team-main-fit { position: relative; }
@@ -389,8 +390,10 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
 }
 .vm-ring.vm-halo { inset: -8px; border-radius: 20px; filter: blur(18px); opacity: 0.45; animation: vm-spin 8s linear infinite, vm-breathe 3.6s ease-in-out infinite, vm-in 0.5s ease-out; }
 .vm-ring.vm-halo.is-hearing, .vm-ring.vm-halo.is-speaking { opacity: 0.7; }
-.vm-ring.is-waiting { opacity: 0.6; }
-.vm-ring.vm-halo.is-waiting { opacity: 0.22; }
+.vm-ring.is-waiting,
+.vm-ring.is-preparing { opacity: 0.6; }
+.vm-ring.vm-halo.is-waiting,
+.vm-ring.vm-halo.is-preparing { opacity: 0.22; }
 @keyframes vm-spin { to { --vm-a: 390deg; } }
 @keyframes vm-breathe { 50% { transform: scale(0.985); } }
 @keyframes vm-in { from { opacity: 0; } }
@@ -417,34 +420,36 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
 @keyframes vm-blink { 50% { opacity: 0; } }
 
 /* lower right: the waveform (or three soft dots while the reply is on its way) and the mic */
+.vm-count { position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: rgb(var(--vm-tint)); transform-origin: left; animation: vm-count linear forwards; }
+@keyframes vm-count { to { transform: scaleX(0); } }
+.team-voice-when { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 16px 0; color: var(--tp-muted); font-size: 12px; }
+.team-page .team-voice-when select { width: auto; padding-block: 3px; padding-inline: 8px 28px; font-size: 12px; }
 .vm-side { position: relative; flex: none; display: flex; align-items: center; gap: 8px; }
 .vm-wave { display: flex; align-items: center; gap: 2px; width: 54px; height: 20px; transition: opacity 0.5s; }
 .vm-wave i { flex: 1; border-radius: 1px; background: linear-gradient(var(--vm-c2), var(--vm-c1)); transform: scaleY(0.25); transition: transform 0.5s; }
 .vm-bar:is(.is-hearing, .is-speaking) .vm-wave i { transform: none; animation: vm-bar 1.1s ease-in-out infinite; }
-.vm-bar.is-waiting .vm-wave { opacity: 0; }
+.vm-bar.is-waiting .vm-wave,
+.vm-bar.is-preparing .vm-wave { opacity: 0; }
 @keyframes vm-bar { 50% { transform: scaleY(0.35); } }
 .vm-dots { position: absolute; inset-inline-start: 0; top: 50%; width: 54px; margin-top: -3px; display: flex; justify-content: center; gap: 6px; opacity: 0; transition: opacity 0.5s; }
 .vm-dots s { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.75); animation: vm-dot 1.4s ease-in-out infinite; }
 .vm-dots s:nth-child(2) { animation-delay: 0.2s; }
 .vm-dots s:nth-child(3) { animation-delay: 0.4s; }
-.vm-bar.is-waiting .vm-dots { opacity: 1; }
+.vm-bar.is-waiting .vm-dots,
+.vm-bar.is-preparing .vm-dots { opacity: 1; }
 @keyframes vm-dot { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 .vm-stop { pointer-events: auto; }
 .team-page button.vm-stop {
   display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; flex: none;
-  border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 0 0 4px rgba(var(--vm-tint), 0.16); transition: background 0.3s, border-color 0.3s, box-shadow 0.7s;
+  border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.12); color: #ff4d42; transition: background 0.3s, border-color 0.3s;
 }
-.team-page button.vm-stop:hover:not(:disabled) { background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.5); }
-.vm-bar.is-hearing button.vm-stop { background: rgba(var(--vm-tint), 0.3); border-color: rgba(var(--vm-tint), 0.7); }
-.vm-bar.is-speaking button.vm-stop { border-color: rgba(var(--vm-tint), 0.7); color: rgb(var(--vm-tint)); }
-.vm-stop svg { width: 15px; height: 15px; }
+.team-page button.vm-stop:hover:not(:disabled) { background: rgba(255, 255, 255, 0.24); border-color: rgba(255, 255, 255, 0.6); }
+.vm-stop svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .vm-ring, .vm-ring.vm-halo, .vm-bar, .vm-words, .vm-faded, .vm-caret, .vm-wave i, .vm-dots s, .team-voice-btn.is-on::after { animation: none !important; }
+  .vm-ring, .vm-ring.vm-halo, .vm-bar, .vm-words, .vm-faded, .vm-caret, .vm-count, .vm-wave i, .vm-dots s { animation: none !important; }
   .vm-faded { opacity: 0.5; }
   .vm-dots s { opacity: 0.75; }
-  .team-voice-btn.is-on::after { opacity: 0.5; transform: scale(1.15); }
   .vm-ring, .vm-wave, .vm-wave i, .vm-dots, .vm-tag, .vm-bar, .team-voice-btn, button.vm-stop { transition: none !important; }
 }
 
@@ -482,3 +487,11 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
 /* the team's GitHub repositories (github.ts): one line in the top bar, cut with dots when it is long (the full list shows on pointing at it) */
 /* It gives way first: the team's name and the buttons keep their width, the repository line is cut short. */
 .team-repos { color: var(--tp-muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 44ch; flex: 0 1000 auto; }
+
+/* "Are you still there?" (StillThere.tsx): over the whole page, so the owner sees it on any view of the team */
+.team-idle { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(5, 8, 12, 0.72); }
+.team-idle-box { width: min(440px, 100%); padding: 24px; border-radius: 14px; background: var(--tp-card); border: 1px solid var(--tp-line-2); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); }
+.team-idle-box h2 { margin: 0 0 8px; font-size: 20px; color: var(--tp-ink); }
+.team-idle-box p { margin: 0 0 20px; color: var(--tp-muted); font-size: 14px; line-height: 1.5; }
+.team-idle-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.team-idle-actions .team-stop { min-height: 36px; cursor: pointer; }

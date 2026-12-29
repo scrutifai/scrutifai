@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runHelper } from '../src/helper.ts';
-import { APPS_SET, APPS_STATUS, appsSet, appsStatusKind, registerAppsKinds, SAY, TIMING } from '../src/helper_apps.ts';
+import { APPS_SET, APPS_STATUS, appsSet, appsStatusKind, communityAdd, registerAppsKinds, SAY, TIMING } from '../src/helper_apps.ts';
 import { LOCAL_IMAGE, readApps } from '../src/image.ts';
 import { fail, pc, type Pc } from './image-world.ts';
 import { askHelper, startMockApi, MOCK_LOCAL_TOKEN, type MockApi } from './mock-api.ts';
@@ -34,12 +34,12 @@ async function closing(w: { api: MockApi; p: Pc; stop: () => Promise<void> }, bo
 const zetaFails = '#7 [stage-0 4/9] RUN x bash /packs/zeta/install.sh\n#7 0.5 pack zeta: installing\n#7 ERROR: process "/bin/sh -c bash /packs/zeta/install.sh" did not complete successfully: exit code: 1\n';
 const twoSteps = '#6 [stage-0 3/9] RUN x bash /packs/beta/install.sh\n#6 0.5 pack beta: installing\n#6 DONE 1.0s\n#7 [stage-0 4/9] RUN x bash /packs/zeta/install.sh\n#7 0.5 pack zeta: installing\n#7 DONE 1.0s\n';
 
-test('the two kinds are registered under their names, and index.ts loads them', () => {
+test('the kinds are registered under their names, and index.ts loads them', () => {
   const seen: [string, unknown][] = [];
   registerAppsKinds((kind, handler) => { seen.push([kind, handler]); });
   assert.equal(APPS_STATUS, 'apps_status');
   assert.equal(APPS_SET, 'apps_set');
-  assert.deepEqual(seen, [['apps_status', appsStatusKind], ['apps_set', appsSet]]);
+  assert.deepEqual(seen, [['apps_status', appsStatusKind], ['apps_set', appsSet], ['community_add', communityAdd]]);
   assert.match(readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8'), /import '\.\/helper_apps\.ts';/);
 });
 

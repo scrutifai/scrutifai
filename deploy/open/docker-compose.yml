@@ -33,8 +33,10 @@ x-app-env: &app-env
   SCRUTIFAI_TEAM_MAX_SEATS: ${SCRUTIFAI_TEAM_MAX_SEATS:-52}
   # Off: a team runs until its owner stops it. A line SCRUTIFAI_EXTERNAL_IDLE_STOP=true in the .env file stops a team
   # whose agents made no call for SCRUTIFAI_IDLE_MINUTES minutes. Its files are kept and it can be started again.
+  # After SCRUTIFAI_IDLE_WARN_MINUTES the team's page asks "Are you still there?" first.
   SCRUTIFAI_EXTERNAL_IDLE_STOP: ${SCRUTIFAI_EXTERNAL_IDLE_STOP:-false}
-  SCRUTIFAI_IDLE_MINUTES: ${SCRUTIFAI_IDLE_MINUTES:-15}
+  SCRUTIFAI_IDLE_MINUTES: ${SCRUTIFAI_IDLE_MINUTES:-60}
+  SCRUTIFAI_IDLE_WARN_MINUTES: ${SCRUTIFAI_IDLE_WARN_MINUTES:-30}
   # A stopped team's kept files (each computer's home folder and the shared folder) are removed this many days after
   # the team's last stop. Its chat, recordings and saved files stay. 0 keeps the files until the team is deleted.
   SCRUTIFAI_KEEP_DAYS: ${SCRUTIFAI_KEEP_DAYS:-14}
@@ -70,6 +72,10 @@ services:
       # The server answers only requests addressed to this PC (localhost, 127.0.0.1), to the web address above, or to
       # a name in this list: the name the host agent calls it by (CONTROL_URL below).
       SCRUTIFAI_ALLOWED_HOSTS: ${SCRUTIFAI_ALLOWED_HOSTS:-server}
+      # The community list: programs other people made, shown on the Community page. The server only reads the list:
+      # installing a program is done by this PC. A line SCRUTIFAI_COMMUNITY_PACKS_URL= in the .env file turns the list
+      # off, so the default is used only when there is no such line ("-", not ":-").
+      SCRUTIFAI_COMMUNITY_PACKS_URL: ${SCRUTIFAI_COMMUNITY_PACKS_URL-https://raw.githubusercontent.com/scrutifai/packs/main/index.json}
       # Inside the container only. The port below is published on 127.0.0.1.
       SCRUTIFAI_LISTEN_HOST: 0.0.0.0
     volumes:

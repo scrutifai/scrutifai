@@ -173,6 +173,13 @@ async def post_to_team(
     return await team_api.post_owner_message(db, team, body.text, body.channel, voice=body.voice)
 
 
+@router.post("/teams/{team_id}/still-here")
+async def team_still_here(team_id: str, user: User = Depends(account_user), db: AsyncSession = Depends(get_db)):
+    """The owner's answer to "Are you still there?" on the team page: the team's idle clock starts again."""
+    team = await team_api.own_team(db, user, team_id)
+    return await team_api.still_here(db, team)
+
+
 @router.post("/teams/{team_id}/proposals/{proposal_id}/accept")
 async def accept_proposal(
     team_id: str, proposal_id: str, body: AcceptIn | None = None, user: User = Depends(signed_in_owner),

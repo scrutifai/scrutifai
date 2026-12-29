@@ -6,10 +6,15 @@ import { progressLine } from '../localAgents.ts'
 import {
   BASIC_SAYS,
   BUILDING_NOW,
+  COMMUNITY_HEAD,
+  COMMUNITY_LEAVES,
   KEEP,
   LONG_NOTE,
   askPrograms,
+  communityPrograms,
   groupsOf,
+  leavesCommunity,
+  ownPrograms,
   picksOf,
   reasonLine,
   recommendedNames,
@@ -18,6 +23,7 @@ import {
   sizeText,
   watchBuild,
   type Choice,
+  type Program,
   type ProgramsStatus,
 } from '../programs.ts'
 
@@ -26,6 +32,8 @@ import {
 // the user's own, then one button. Setting the programs up downloads a lot, so the page shows the PC's latest line
 // while it works. A set-up that was already under way when the page opened is followed, never started a second time.
 // The PC's lines, summaries and categories are English: they go through t(), as the agents box shows the PC's lines.
+// A program this PC got from the community list (pages/Community.tsx) is in "Pick my own" too, under a heading of its
+// own that says ScrutifAI has not checked it. It stays ticked like any other, so a save never takes it away unseen.
 // Below it, the switch for computers that use the PC's graphics card (components/GraphicsSwitch.tsx).
 
 type Flag = { aborted: boolean }
@@ -117,12 +125,35 @@ export default function Programs() {
   const busy = saving || Boolean(status?.building)
   const reason = reasonLine(status?.reason ?? '')
   const ended = last ? reasonLine(last.line) : null // the same fixed sentences, without a command
-  const groups = status && choice === 'custom' ? groupsOf(status.programs, query) : []
+  const groups = status && choice === 'custom' ? groupsOf(ownPrograms(status.programs), query) : []
+  const community = status && choice === 'custom' ? groupsOf(communityPrograms(status.programs), query).flatMap((g) => g.programs) : []
+
+  // One program of "Pick my own": its box, its name and what it is. A community program also says who made it.
+  const row = (p: Program) => (
+    <li key={p.id}>
+      <label className="pr-pick">
+        <input type="checkbox" checked={picks.includes(p.id)} disabled={busy} onChange={() => tick(p.id)} />
+        <span className="pr-row-main">
+          <strong>{p.name}</strong>
+          {p.community && p.author && <small>{t('by {author}', { author: p.author })}</small>}
+          <small>
+            {t(p.summary)}
+            {p.sizeMb > 0 && <> ({sizeText(p.sizeMb)})</>}
+          </small>
+          {p.installed ? <small>{t('Installed')}</small> : p.failed ? <small className="error">{t('Could not be installed last time')}</small> : null}
+          {!p.tested && <small>{t('Not tested yet, it may fail')}</small>}
+        </span>
+      </label>
+    </li>
+  )
 
   return (
     <>
       <h1>{t('Programs on your computers')}</h1>
       <p className="pr-lead">{t('Choose the programs your computers start with.')}</p>
+      <p className="pr-muted">
+        {t('Looking for more?')} <a href="/community">{t('See the programs made by the community.')}</a>
+      </p>
       <section className="pr-card">
         {status === null ? (
           <>
@@ -176,32 +207,22 @@ export default function Programs() {
                   aria-label={t('Search programs')}
                   autoComplete="off"
                 />
-                {groups.length === 0 && <p className="pr-empty">{t('No program matches your search.')}</p>}
+                {groups.length === 0 && community.length === 0 && <p className="pr-empty">{t('No program matches your search.')}</p>}
                 {groups.map((g) => (
                   <div className="pr-panel" key={g.category}>
                     <p className="o1-label">{t(g.category)}</p>
-                    <ul className="pr-list">
-                      {g.programs.map((p) => (
-                        <li key={p.id}>
-                          <label className="pr-pick">
-                            <input type="checkbox" checked={picks.includes(p.id)} disabled={busy} onChange={() => tick(p.id)} />
-                            <span className="pr-row-main">
-                              <strong>{p.name}</strong>
-                              <small>
-                                {t(p.summary)}
-                                {p.sizeMb > 0 && <> ({sizeText(p.sizeMb)})</>}
-                              </small>
-                              {p.installed ? <small>{t('Installed')}</small> : p.failed ? <small className="error">{t('Could not be installed last time')}</small> : null}
-                              {!p.tested && <small>{t('Not tested yet, it may fail')}</small>}
-                            </span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
+                    <ul className="pr-list">{g.programs.map(row)}</ul>
                   </div>
                 ))}
+                {community.length > 0 && (
+                  <div className="pr-panel">
+                    <p className="o1-label">{t(COMMUNITY_HEAD)}</p>
+                    <ul className="pr-list">{community.map(row)}</ul>
+                  </div>
+                )}
               </>
             )}
+            {leavesCommunity(status, choice) && <p className="pr-note">{t(COMMUNITY_LEAVES)}</p>}
 
             <p className="pr-muted">{t(KEEP)}</p>
             <button type="button" className="primary" style={{ alignSelf: 'flex-start' }} disabled={busy} data-track="Save programs" onClick={save}>

@@ -103,6 +103,24 @@ To see and change the programs later:
 
 Computers that are running keep the programs they started with. New computers get the new set.
 
+## Community programs
+
+The Community page in the ScrutifAI window lists programs that other people made. The list is public and free: [github.com/scrutifai/packs](https://github.com/scrutifai/packs), which also says how to add a program of your own. In a terminal, `npx scrutifai apps community` shows the same list.
+
+ScrutifAI has not checked these programs for safety. Before one is installed, a warning says so and asks you again. A community program is installed on the computers ScrutifAI runs on this PC. It can read the files you give those computers and use the internet from them. Install one only if you trust its author.
+
+Installing works on the PC that runs ScrutifAI. That PC downloads the program's files and checks them against the list. The server only reads the list, to show it. Opened from another device, the page lists the programs and has no Install button.
+
+A program you installed is on the Programs page too, under "Community programs (not checked for safety by ScrutifAI)". Untick it there, or press Remove on the Community page, to take it away. A program that was taken off the list and is still on your PC gets a warning with the reason.
+
+To turn the list off, add this line to `~/.scrutifai/local/.env`, then run `npx scrutifai down` and `npx scrutifai start`:
+
+```
+SCRUTIFAI_COMMUNITY_PACKS_URL=
+```
+
+The same line with the `https://` address of another list uses that list.
+
 ## Graphics card computers
 
 A team can give a worker a computer that uses your PC's graphics card, for 3D and rendering work.
@@ -180,7 +198,8 @@ Four lines in `~/.scrutifai/local/.env` change this. ScrutifAI reads them when i
 | `SCRUTIFAI_KEEP_DAYS` | How many days the folders of a stopped team are kept. `0` keeps them until you delete the team. | `14` |
 | `SCRUTIFAI_MIN_FREE_GB` | How many GB must be free, on Docker's own disk and on your PC's drive, before a computer starts. `0` turns the check off. | `5` |
 | `SCRUTIFAI_EXTERNAL_IDLE_STOP` | `true` stops a whole team whose agents made no call for the idle time. Its folders are kept and it can be started again. One member is never stopped alone. | `false`: a team runs until you stop it |
-| `SCRUTIFAI_IDLE_MINUTES` | The idle time, in minutes. | `15` |
+| `SCRUTIFAI_IDLE_MINUTES` | The idle time, in minutes. | `60` |
+| `SCRUTIFAI_IDLE_WARN_MINUTES` | After this many idle minutes the team's page asks "Are you still there?". "I'm still here" starts the idle time again. | `30` |
 
 ## Other commands
 
@@ -262,7 +281,7 @@ For the owner, at release time. It needs PowerShell 7.
 
 1. Build the three parts as above, on the commit you release.
 2. Sign in to the registry yourself, for example `docker login ghcr.io`. The script never signs in.
-3. See what would happen: `pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.2 -WhatIf`. It checks the three parts and the sign-in, prints every command, and changes nothing.
+3. See what would happen: `pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.4 -WhatIf`. It checks the three parts and the sign-in, prints every command, and changes nothing.
 4. Run the same line without `-WhatIf`. It uploads the three parts and writes where they are into `cli/src/release.ts`.
 5. Make the three published packages public on the registry: `start` downloads without signing in.
 6. Run `npm test` in `cli`, commit `cli/src/release.ts`, and publish the command and the desktop app from that commit.

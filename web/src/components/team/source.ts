@@ -24,6 +24,7 @@ export interface TeamSource {
   send(target: TeamMember | null, text: string, channel?: string, voice?: boolean): Promise<void>
   accept(proposalId: string, gpu?: Record<string, boolean>): Promise<void> // gpu: the owner's GPU switches by label
   stop(): Promise<void>
+  stillHere(): Promise<void> // the answer to "Are you still there?" (POST /teams/{id}/still-here)
   // The Set-up panel (PUT /teams/{id}/setup): the shape, GPU, models and auto start. started: labels it started now.
   saveSetup(body: SetupBody): Promise<{ started: string[] }>
   // Paths already in the owner's Files, put into a live member's computer (POST /runs/{id}/files, 20 at a time).
@@ -56,6 +57,9 @@ export function realSource(id: string): TeamSource {
     },
     async stop() {
       await api('POST', `/teams/${id}/stop`)
+    },
+    async stillHere() {
+      await api('POST', `/teams/${id}/still-here`)
     },
     saveSetup: (body) => api<{ started: string[] }>('PUT', `/teams/${id}/setup`, body),
     async addFiles(target, paths) {

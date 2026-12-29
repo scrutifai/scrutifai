@@ -20,9 +20,8 @@ What stops a team, and what this module does for each:
 - An unclean end: the host fails the runs (`host_lost` from a Hello that no longer lists them, `computer_lost` from the
   host's look at its kept runs' containers). Nothing marked the team stopped: `settle` does, when the team is read and
   on every sweep, and adds one line saying what happened.
-- The idle stop: only with SCRUTIFAI_EXTERNAL_IDLE_STOP on (off by default in the open edition). The reaper stops idle
-  computers one by one, which for a team's Lead would let the host end the workers behind the server's back. `sweep`
-  runs before the reaper and stops the whole team, workers first, once the reaper would idle-stop its Lead.
+- The idle stop: only with SCRUTIFAI_EXTERNAL_IDLE_STOP on (off by default in the open edition). The reaper stops an
+  idle team as a whole, workers first (worker/reaper.py `stop_idle_teams`, both editions), and adds `IDLE_LINE`.
 
 The last recording. A run has one stored recording, which the next stop overwrites. Before a computer starts again
 its recording is copied aside as a `recording` file of the run (`recordings`, `recording_file`).
@@ -38,9 +37,6 @@ The days count from the team's last stop (`Team.stopped_at`), which a start agai
 A nearly full disk. A kept home is a disk volume with no size limit of its own, so the host refuses a start with a
 kept home while Docker's disk has less than SCRUTIFAI_MIN_FREE_GB free (host_agent/main.py `disk_low`). `disk_low`
 and `disk_words` read that refusal: start again answers 409 `disk_low`, a first start says the same sentence.
-
-The idle stop takes a team as a whole (`sweep`). `idle_as_a_team` tells the reaper to leave an idle member of a team
-of more than one alone (worker/reaper.py).
 """
 
 import logging
@@ -355,21 +351,10 @@ async def settle(db: AsyncSession, team: Team) -> bool:
     return True
 
 
-async def _idle(db: AsyncSession, team: Team, now: datetime) -> bool:
-    """Whether the reaper would idle-stop the team's Lead now (worker.reaper `_decide`, the same rule and setting)."""
-    from worker.reaper import _decide  # imports api.events; the worker's loop imports this module
-
-    lead = next((r for r in await team_api.members(db, team.id) if r.team_role == "lead"), None)
-    if lead is None or lead.status != Status.running.value:
-        return False
-    host = await db.get(Host, lead.host_id, populate_existing=True) if lead.host_id is not None else None
-    return _decide(lead, host, now) == "idle"
-
-
 async def sweep(db: AsyncSession, hub, now: datetime) -> list[tuple[uuid.UUID, str]]:
     """One pass over the teams that are not marked stopped, before the reaper's own (worker/main.py): mark the ones
-    whose computers are all gone as stopped ("lost"), and stop an idle team as a whole ("idle"). Returns what it did.
-    A failure on one team never stops the pass. Nothing with an add-on loaded."""
+    whose computers are all gone as stopped ("lost"). Returns what it did. A failure on one team never stops the pass.
+    Nothing with an add-on loaded."""
     if not team_api.open_edition() or not settings.teams_enabled:
         return []
     ids = (await db.execute(select(Team.id).where(Team.stopped_at.is_(None)))).scalars().all()
@@ -382,29 +367,12 @@ async def sweep(db: AsyncSession, hub, now: datetime) -> list[tuple[uuid.UUID, s
                 continue
             if await settle(db, team):
                 done.append((team_id, "lost"))
-                continue
-            if settings.external_idle_stop and await _idle(db, team, now):
-                user_id = team.user_id
-                await db.commit()
-                await team_api.stop_team(db, hub, user_id, team_id)
-                team_api.add_system_line(db, team_id, IDLE_LINE.format(n=settings.idle_minutes))
-                await db.commit()
-                done.append((team_id, "idle"))
             else:
                 await db.rollback()
         except Exception:  # noqa: BLE001
             log.exception("team %s: sweep failed", team_id)
             await db.rollback()
     return done
-
-
-async def idle_as_a_team(db: AsyncSession, run: Run) -> bool:
-    """Whether the reaper must leave this idle computer alone (worker/reaper.py): in the open edition a member of a
-    team of more than one is never stopped alone for being idle, since it could not come back without its team. Its
-    team is stopped as a whole (`sweep`). A computer that is its own team of one is stopped as before."""
-    if run.team_id is None or not team_api.open_edition() or not settings.teams_enabled:
-        return False
-    return (await db.scalar(select(func.count()).select_from(Run).where(Run.team_id == run.team_id)) or 0) > 1
 
 
 # -- kept files end by themselves ----------------------------------------------------------------------
