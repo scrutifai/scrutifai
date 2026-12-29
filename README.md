@@ -45,6 +45,7 @@ With the command, keep its window open while you use ScrutifAI. `npx scrutifai o
 - [Discussions](https://github.com/scrutifai/scrutifai/discussions): ask a question, share an idea, or show what your team made.
 - [Examples](https://github.com/scrutifai/examples): finished jobs, each with the task it was given and what came out.
 - [awesome-scrutifai](https://github.com/scrutifai/awesome-scrutifai): skills, programs and projects for ScrutifAI.
+- [Glama](https://glama.ai/mcp/servers/scrutifai/scrutifai): our page in its directory of MCP servers. [![ScrutifAI MCP server on Glama](https://glama.ai/mcp/servers/scrutifai/scrutifai/badges/score.svg)](https://glama.ai/mcp/servers/scrutifai/scrutifai)
 - [Good first issues](https://github.com/scrutifai/scrutifai/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22): small tasks with clear steps. [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change.
 
 ## Docs
