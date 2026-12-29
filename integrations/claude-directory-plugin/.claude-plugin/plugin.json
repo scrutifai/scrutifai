@@ -1,0 +1,14 @@
+{
+  "name": "scrutifai",
+  "displayName": "ScrutifAI",
+  "version": "0.1.0",
+  "description": "ScrutifAI computers for Claude: Linux desktops with the apps installed, a Lead and its workers as a team, and a link to watch them work",
+  "author": { "name": "ScrutifAI", "url": "https://scrutifai.com" },
+  "homepage": "https://app.scrutifai.com/connect",
+  "privacyPolicyUrl": "https://app.scrutifai.com/legal/privacy",
+  "termsOfServiceUrl": "https://app.scrutifai.com/legal/terms",
+  "documentationUrl": "https://github.com/scrutifai/scrutifai/blob/main/docs/claude-code-connector.md",
+  "supportUrl": "https://github.com/scrutifai/scrutifai/discussions",
+  "repository": "https://github.com/scrutifai/scrutifai",
+  "keywords": ["computers", "desktop", "agents", "team", "mcp"]
+}

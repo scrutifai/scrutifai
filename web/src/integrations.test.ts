@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 // The skills and plugins in integrations/ (WS-E): manifests parse with the fields each tool needs, every skill text
 // carries the rules that matter, and nothing tells an agent to turn its safety checks off.
@@ -10,6 +10,8 @@ const json = (p: string) => JSON.parse(read(p)) as Record<string, any>
 const SKILLS = [
   'claude-code-plugin/skills/scrutifai-computers/SKILL.md',
   'claude-code-plugin/skills/scrutifai-team/SKILL.md',
+  'claude-directory-plugin/skills/scrutifai-computers/SKILL.md',
+  'claude-directory-plugin/skills/scrutifai-team/SKILL.md',
   'codex/scrutifai/SKILL.md',
 ]
 const AGENT_TEXTS = [...SKILLS, 'claude-code-plugin/commands/team.md', 'gemini/GEMINI.md']
@@ -29,6 +31,15 @@ test('Claude Code plugin: plugin.json, a marketplace that lists it from ./, and 
   const mcp = json('claude-code-plugin/.mcp.json').mcpServers.scrutifai
   assert.equal(mcp.type, 'http')
   assert.match(mcp.url, /\/mcp\}?$/)
+})
+
+test('Claude directory plugin: same server and computer skill as the Claude Code plugin, and nothing runs npx', () => {
+  assert.equal(json('claude-directory-plugin/.claude-plugin/plugin.json').name, 'scrutifai')
+  assert.deepEqual(json('claude-directory-plugin/.mcp.json'), json('claude-code-plugin/.mcp.json'))
+  const computers = 'skills/scrutifai-computers/SKILL.md'
+  assert.equal(read(`claude-directory-plugin/${computers}`), read(`claude-code-plugin/${computers}`))
+  assert.equal(existsSync(new URL('../../integrations/claude-directory-plugin/commands', import.meta.url)), false)
+  for (const p of ['README.md', computers, 'skills/scrutifai-team/SKILL.md']) assert.doesNotMatch(read(`claude-directory-plugin/${p}`), /\bnpx\b/, p)
 })
 
 test('Gemini CLI extension: name, context file and the remote MCP server', () => {

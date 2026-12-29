@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "scrutifai": {
+      "type": "http",
+      "url": "https://app.scrutifai.com/mcp"
+    }
+  }
+}

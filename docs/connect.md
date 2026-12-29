@@ -65,6 +65,7 @@ Codex takes `--bearer-token-env-var SCRUTIFAI_TOKEN` (the token in that variable
 | Folder | What | Install by hand |
 |---|---|---|
 | `claude-code-plugin/` | Plugin `scrutifai`: the remote MCP server (fixed address, which the Claude directory requires), skills `scrutifai-computers` and `scrutifai-team`, command `/scrutifai:team <task>` (runs `npx scrutifai team "<task>"` in the background and shows the watch link) | `/plugin marketplace add ./integrations/claude-code-plugin`, then `/plugin install scrutifai@scrutifai` |
+| `claude-directory-plugin/` | The same plugin for the Claude directory: the MCP server and both skills, with no command that runs a program on your computer. Change the skills here too when they change in `claude-code-plugin/` | from the Claude directory, once it is listed |
 | `codex/` | Skill `scrutifai/SKILL.md` and the `config.toml` snippet | copy `codex/scrutifai` to `~/.agents/skills/scrutifai`, add the snippet to `~/.codex/config.toml` |
 | `gemini/` | Gemini CLI extension `scrutifai`: the MCP server and `GEMINI.md` | `gemini extensions install ./integrations/gemini` (or `gemini extensions link` while editing) |
 
