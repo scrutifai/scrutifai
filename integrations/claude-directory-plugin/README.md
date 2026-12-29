@@ -16,8 +16,9 @@ What to know before you use it:
 
 - You need a ScrutifAI account. How many computers you can have on at once depends on your
   [plan](https://scrutifai.com/pricing).
-- To bring a file in or take a result home, Claude shows you a `curl` line and runs it after you agree. The file goes
-  to, or comes from, your own ScrutifAI account.
+- To bring in a file you name or take a result home, Claude shows you a `curl` command and runs it after you agree. The
+  command is written in the plugin; our server gives only the address and the file's name. Results are saved in
+  `Downloads/ScrutifAI`. The file goes to, or comes from, your own ScrutifAI account.
 - In a team, Claude is the Lead on its own computer. The workers' agents run on your own machine, through a separate
   ScrutifAI program that you choose to start. This plugin does not contain it and does not run it.
 

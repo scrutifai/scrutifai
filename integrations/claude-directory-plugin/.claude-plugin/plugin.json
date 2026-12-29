@@ -1,7 +1,7 @@
 {
   "name": "scrutifai",
   "displayName": "ScrutifAI",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ScrutifAI computers for Claude: Linux desktops with the apps installed, a Lead and its workers as a team, and a link to watch them work",
   "author": { "name": "ScrutifAI", "url": "https://scrutifai.com" },
   "homepage": "https://app.scrutifai.com/connect",
