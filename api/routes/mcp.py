@@ -1816,6 +1816,15 @@ async def call_tool(db: AsyncSession, hub, user: User, name, args, member: Membe
 # -- JSON-RPC --------------------------------------------------------------------------------------
 
 
+def listed_tools(member: "Member | None" = None) -> list[dict]:
+    """What tools/list answers, here and in api/mcp_stdio.py."""
+    if member is not None:
+        return TOOLS + team_tools()
+    if settings.teams_enabled:
+        return TOOLS + [start_team_tool(), propose_tool(), DELIVER_TOOL] + _again_tools()
+    return TOOLS
+
+
 def _error(msg_id, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
 
@@ -1864,12 +1873,7 @@ async def mcp_post(request: Request, db: AsyncSession = Depends(get_db), hub=Dep
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        if member is not None:
-            result = {"tools": TOOLS + team_tools()}
-        elif settings.teams_enabled:
-            result = {"tools": TOOLS + [start_team_tool(), propose_tool(), DELIVER_TOOL] + _again_tools()}
-        else:
-            result = {"tools": TOOLS}
+        result = {"tools": listed_tools(member)}
     elif method == "tools/call":
         if member_error is not None:
             result = _error_result(member_error)

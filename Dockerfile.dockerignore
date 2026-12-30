@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!uv.lock
+!api/**
+!core/**
+!db/**
+!images/linux-desktop-v1/desktop_mcp.py
+**/__pycache__
