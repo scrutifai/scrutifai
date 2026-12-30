@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net';
 export interface MockMember {
   label: string; role: 'lead' | 'worker'; run_id: string; status: string; activity?: string;
   outputs?: unknown[]; model?: string | null; task?: string | null;
+  /** Since when it has a message its agent has not had (a server from before it: absent). */
+  unread_since?: string | null;
   agent?: { state: 'none' | 'started' | 'failed' | 'reconnecting'; detail: string | null };
 }
 export interface MockTeam {

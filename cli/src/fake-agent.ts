@@ -2,7 +2,8 @@
 // with as one JSON line (the log), then exits, or stays up for SCRUTIFAI_FAKE_AGENT_MS.
 // SCRUTIFAI_FAKE_AGENT_DROP simulates an internet drop on a fresh start (not a resumed one, unless
 // SCRUTIFAI_FAKE_AGENT_DROP_ALWAYS=1): `api_error` writes Claude Code's init line and its api_error result and exits 1,
-// `nolog` exits 1 with no result line, `auth` writes an authentication error result and exits 1.
+// `nolog` exits 1 with no result line, `auth` writes an authentication error result and exits 1, `ended` finishes its turn
+// with no error and exits 0, as an agent does that stops waiting for messages.
 import { readFileSync } from 'node:fs';
 
 let prompt = '';
@@ -19,6 +20,11 @@ out({
 const resumed = realArgs.includes('--resume') || realArgs.includes('resume');
 const drop = process.env.SCRUTIFAI_FAKE_AGENT_DROP;
 if (drop && (!resumed || process.env.SCRUTIFAI_FAKE_AGENT_DROP_ALWAYS === '1')) {
+  if (drop === 'ended') {
+    out({ type: 'system', subtype: 'init', session_id: 'fake-session-1' });
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'Waiting for messages.', session_id: 'fake-session-1' });
+    process.exit(0);
+  }
   if (drop === 'api_error' || drop === 'auth') {
     out({ type: 'system', subtype: 'init', session_id: 'fake-session-1' });
     out(drop === 'api_error'

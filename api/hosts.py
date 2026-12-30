@@ -285,8 +285,9 @@ class HostHub:
         finally:
             conn.pending.pop(req_id, None)
 
-    async def open_tunnel(self, run: Run) -> HostTunnel:
-        """Ask the run's host for a VNC tunnel and return its end once the host dials in (15 s)."""
+    async def open_tunnel(self, run: Run, screen: str = "desktop") -> HostTunnel:
+        """Ask the run's host for a VNC tunnel and return its end once the host dials in (15 s). `screen`: the desktop,
+        or "login" for the private login window."""
         conn = self._conn_for_host_id(run.host_id)
         if conn is None:
             raise HostNotConnected(f"host of run {run.id} is not connected")
@@ -295,7 +296,7 @@ class HostHub:
         returned = False
         try:
             reply = await self.command(
-                conn.name, OpenTunnel(req_id=uuid.uuid4().hex, run_id=str(run.id), tunnel_id=tunnel_id)
+                conn.name, OpenTunnel(req_id=uuid.uuid4().hex, run_id=str(run.id), tunnel_id=tunnel_id, screen=screen)
             )
             if not reply.ok:
                 raise TunnelError(f"host refused the tunnel: {reply.error}")

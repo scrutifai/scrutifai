@@ -202,7 +202,10 @@ const FILES: TeamFiles = {
 }
 
 export function mockSource(kind: string): TeamSource {
-  let feed = kind === 'lead' ? leadFeed() : kind === 'stopped' ? stoppedFeed() : kind === 'tree' ? treeFeed() : fullFeed()
+  const full = fullFeed()
+  // ?mock=two and ?mock=three: a small team, for its Overview
+  const few = (n: number): TeamFeed => ({ ...full, seats: { used: n, max: 4 }, members: full.members.slice(0, n) })
+  let feed = kind === 'two' ? few(2) : kind === 'three' ? few(3) : kind === 'lead' ? leadFeed() : kind === 'stopped' ? stoppedFeed() : kind === 'tree' ? treeFeed() : fullFeed()
   if (kind === 'idle') feed = { ...feed, idle: { minutes: 31, left: 29 } } // ?mock=idle: "Are you still there?"
   let n = 100
   let answers = 0
@@ -247,6 +250,20 @@ export function mockSource(kind: string): TeamSource {
     async stillHere() {
       feed = { ...feed, idle: null }
     },
+    async setAway(away) {
+      n += 1
+      const line = away
+        ? 'You are stepping away. The Lead asks its questions now, and the team carries on even when you do not answer.'
+        : 'You are back. The Lead tells you what it decided without you.'
+      feed = { ...feed, away_at: away ? new Date().toISOString() : null, messages: [...feed.messages, msg(`a${n}`, 20, 'system', '#team', line)] }
+      setTimeout(() => {
+        n += 1
+        const text = away
+          ? '1. Should the list include grants that need a co-signer? If you do not answer: yes, marked with a star.\n2. Which address goes on the forms? If you do not answer: I leave it empty.'
+          : 'While you were away I kept the grants that need a co-signer, marked with a star. One question is open: the address for the forms.'
+        feed = { ...feed, messages: [...feed.messages, msg(`q${n}`, 21, 'Lead', 'owner', text, { question: away })] }
+      }, 700)
+    },
     async saveSetup(body) {
       const { models, ...layout } = body.layout
       feed = { ...feed, layout, setup: { auto_start: body.auto_start, models: models ?? null } }
@@ -269,6 +286,22 @@ export function mockSource(kind: string): TeamSource {
     async setJob(label, job) {
       feed = { ...feed, members: feed.members.map((m) => (m.label === label ? { ...m, job } : m)) }
     },
+    async pausePassword(m) {
+      const set = (over: Partial<TeamMember>) => {
+        feed = { ...feed, members: feed.members.map((x) => (x.label === m.label ? { ...x, ...over } : x)) }
+      }
+      set({ status: 'user_control', password: 'pausing' })
+      setTimeout(() => set({ password: 'ready' }), 2500)
+    },
+    async passwordEntered(m) {
+      feed = { ...feed, members: feed.members.map((x) => (x.label === m.label ? { ...x, status: 'running', password: null } : x)) }
+    },
+    async login(m, press, url) {
+      const site = press === 'open' ? new URL(url!.includes('://') ? url! : `https://${url}`).hostname : (m.login?.site ?? '')
+      await new Promise((done) => setTimeout(done, 1500))
+      const login = press === 'cancel' ? null : { state: press === 'open' ? 'ready' : 'shared', site }
+      feed = { ...feed, members: feed.members.map((x) => (x.label === m.label ? { ...x, login } : x)) }
+    },
     Screen: MockScreen,
   }
 }
@@ -276,8 +309,8 @@ export function mockSource(kind: string): TeamSource {
 // A drawn desktop: a wallpaper, the top panel and one app window, different per computer.
 const APPS = ['calc', 'browser', 'writer', 'term'] as const
 
-function MockScreen({ runId, active }: ScreenProps) {
-  const app = APPS[Number(runId.slice(-1)) % APPS.length]
+function MockScreen({ runId, active, path }: ScreenProps) {
+  const app = path === 'login/live' ? 'browser' : APPS[Number(runId.slice(-1)) % APPS.length]
   const wrap: CSSProperties = {
     position: 'absolute',
     inset: 0,

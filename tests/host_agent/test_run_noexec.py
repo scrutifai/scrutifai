@@ -23,7 +23,7 @@ def _options(runner: DockerRunner) -> dict[str, list[str]]:
 
 def test_noexec_is_on_by_default():
     opts = _options(DockerRunner(client=object()))
-    assert set(opts) == {"/tmp", "/home/agent", "/rec"}
+    assert set(opts) == {"/tmp", "/home/agent", "/rec", "/login", "/downloads", "/tmp/.X11-unix"}
     for path, words in opts.items():
         assert "noexec" in words and "exec" not in words, path
 

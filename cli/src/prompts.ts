@@ -8,6 +8,13 @@ export type PromptVars = Record<'LABEL' | 'RUN_ID' | 'TEAM_NAME' | 'TEAM_ID' | '
 
 export const AUTO_OFF = 'Auto start is off: workers start only when the owner presses **Start workers** on the team page.';
 
+/** The task of a worker that started with the team (chosen on the start form): the Lead has not given it one yet. It
+ *  gets the owner's brief as background only, or it would start on the whole job by itself, next to the Lead. */
+export function noTaskYet(brief: string): string {
+  return 'The Lead has not given you a task yet. Do not start any work. Call wait_for_message again and again until the Lead '
+    + 'sends your task, then do it. For background only, this is what the owner asked the team:\n\n' + brief;
+}
+
 /** How workers start (2026-12-21-team-autostart-design.md): by themselves when they fit the owner's set-up, or by a press. */
 export function startingNote(setup: { auto_start: boolean } | null | undefined, layoutText?: string | null): string {
   if (!setup?.auto_start) return AUTO_OFF;

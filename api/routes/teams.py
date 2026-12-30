@@ -17,6 +17,8 @@ Start workers must be a person's press. The owner's #team post takes no token ei
   it away). Like accept, never a token: the owner names the members, an agent names them only by proposing them.
 - `PUT /teams/{id}/setup` the owner's Set-up panel: the layout, its models and the auto start switch
   (api/team_autostart.py). Like accept, never a token: agents hold the owner's token and must not widen their team.
+- `PUT /teams/{id}/away` the owner's Stepping away and I'm back (`{"away": true}`, api.teams.set_away). Never a token:
+  an agent must not decide that the owner's answers are not needed.
 - `POST /teams/{id}/agents` (token) the launcher's report on a member's agent.
 - `GET /teams/{id}/files`, `GET /teams/{id}/files/download` the Files panel.
 - `GET /teams/{id}/results` the team's results (the Lead's `deliver`, else /home/agent/team/final), `GET
@@ -75,6 +77,10 @@ class TeamIn(pydantic.BaseModel):
 class SetupIn(pydantic.BaseModel):
     layout: dict | None = None
     auto_start: pydantic.StrictBool
+
+
+class AwayIn(pydantic.BaseModel):
+    away: pydantic.StrictBool
 
 
 class TeamPostIn(pydantic.BaseModel):
@@ -178,6 +184,15 @@ async def team_still_here(team_id: str, user: User = Depends(account_user), db: 
     """The owner's answer to "Are you still there?" on the team page: the team's idle clock starts again."""
     team = await team_api.own_team(db, user, team_id)
     return await team_api.still_here(db, team)
+
+
+@router.put("/teams/{team_id}/away")
+async def team_away(
+    team_id: str, body: AwayIn, user: User = Depends(signed_in_owner), db: AsyncSession = Depends(get_db)
+):
+    """The owner leaves the computer (the team asks now and waits for nobody), or is back."""
+    team = await team_api.own_team(db, user, team_id)
+    return await team_api.set_away(db, team, body.away)
 
 
 @router.post("/teams/{team_id}/proposals/{proposal_id}/accept")

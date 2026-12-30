@@ -80,7 +80,7 @@ RUN printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-backp
         > /etc/apt/sources.list.d/backports.sources
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        xvfb x11vnc xdotool x11-utils x11-xserver-utils imagemagick dbus-x11 \
+        xvfb x11vnc tigervnc-viewer xdotool x11-utils x11-xserver-utils imagemagick dbus-x11 \
         xfce4 xfce4-terminal thunar mousepad ristretto \
         chromium fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-dejavu \
         python3 python3-pip python3-venv curl wget jq ca-certificates unzip procps git gnupg \
@@ -249,6 +249,12 @@ RUN update-ca-certificates
 RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage --no-first-run --no-default-browser-check --password-store=basic --start-maximized --test-type --disable-sync --proxy-server=http://scrutifai-egress:8080"' \
         > /etc/chromium.d/agent-desk
 
+# The private login window (login.py) runs as a third user, so the agent cannot read the passwords and cookies in it.
+# Its browser rules are readable by that user only: the agent's own Chromium keeps its developer tools.
+RUN groupadd -g 1002 login && useradd -r -u 1002 -g 1002 -M -d /login -s /usr/sbin/nologin login
+COPY login-policy.json /etc/chromium/policies/managed/login.json
+RUN chown 0:1002 /etc/chromium/policies/managed/login.json && chmod 640 /etc/chromium/policies/managed/login.json
+
 # The rest of the home skeleton. entrypoint.sh copies it into the tmpfs home at start.
 #   .config/opencode: guard.js plus @opencode-ai/plugin preinstalled, because opencode installs that package
 #     into every config folder at start unless node_modules and the lock file already list it.
@@ -379,8 +385,8 @@ COPY checkfile.py /opt/desk/checkfile.py
 RUN chmod 755 /opt/desk/checkfile.py
 
 # The freeze script, last so a change rebuilds only this tiny layer.
-COPY freeze.py /opt/desk/freeze.py
-RUN chmod 755 /opt/desk/freeze.py
+COPY freeze.py login.py /opt/desk/
+RUN chmod 755 /opt/desk/freeze.py /opt/desk/login.py
 
 # Chromium never offers to save a password. A saved one would sit in the home folder, which the agent can read.
 # Managed policies are root-owned and the root filesystem is read-only in a run, so the agent cannot undo this.
@@ -489,6 +495,11 @@ RUN --mount=type=bind,source=look,target=/look \
         find "$d" -type d -exec chmod 755 {} + && find "$d" -type f -exec chmod 644 {} + || exit 1; done \
     && test -f /usr/share/themes/ScrutifAI-Light/xfwm4/themerc \
     && ! grep -rq /home/agent /opt/desk/home-skel/.config/xfce4 /opt/desk/home-skel/.config/gtk-3.0
+
+# gantt: the project board of a job, kept by commands (the same file as in images/base). Late, so a change rebuilds
+# only this small layer. Its notes come with the knowledge folder above.
+COPY gantt.py /usr/local/bin/gantt
+RUN chmod 755 /usr/local/bin/gantt && gantt --version
 
 # Set last: build steps above download through the normal network, not through the run's proxy.
 ENV HTTP_PROXY=http://scrutifai-egress:8080 \

@@ -6,7 +6,7 @@ import { navItems } from '../../lib/coreNav.ts'
 
 // The app's pages in the team page's own bar: the same list as the app bar (components/o1/AppNav.tsx). The team page
 // fills the window and has no app bar, so without these only the logo led anywhere, and only to Home. A window too
-// narrow for the row (o1.css: 1100px and under) shows the same list in a menu.
+// narrow for the row (o1.css: 1500px and under) shows the same list in a menu.
 export function TeamNav() {
   const links = navItems(addon, openOnThisPc(OPEN_EDITION, location.origin)).map((n) => (
     <a key={n.to} href={n.to}>

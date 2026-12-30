@@ -11,6 +11,7 @@
     {"name": "Files", "about": "file manager (Thunar)", "command": "thunar", "window": "Thunar|agent"},
     {"name": "Terminal", "about": "xfce4-terminal", "command": "xfce4-terminal", "window": "Terminal"},
     {"name": "Mousepad", "about": "text editor", "command": "mousepad", "window": "Mousepad"},
+    {"name": "Gantt board", "about": "project board with a Gantt chart, kept by commands (gantt --help)", "command": "gantt open", "window": "BOARD.ods", "check": "gantt --version"},
     {"name": "Ristretto", "about": "image viewer", "command": "ristretto", "window": "Ristretto|Image Viewer"},
     {"name": "Python 3", "about": "with pandas, SciPy, matplotlib, openpyxl, python-docx, python-pptx, ezdxf and odfpy", "command": "python3", "check": "python3 -c \"import pandas, scipy, matplotlib, openpyxl, docx, pptx, ezdxf, odf\""},
     {"name": "Node.js", "about": "with npm", "command": "node", "check": "node --version"},

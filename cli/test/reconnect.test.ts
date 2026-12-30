@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { runTeam, stopTeam } from '../src/launcher.ts';
 import { saveConfig } from '../src/config.ts';
 import {
-  backoffMs, classifyExit, CrashCounter, DEFAULT_POLICY, lastError, probeUrlOf, RESTART_NOTE, RESUME_PROMPT, resumeArgs, sessionIdOf,
+  backoffMs, classifyExit, CrashCounter, DEFAULT_POLICY, lastError, probeUrlOf, RESTART_NOTE, RESUME_PROMPT, resumeArgs, sessionIdOf, WAKE_NOTE, WAKE_PROMPT,
 } from '../src/reconnect.ts';
 import { startMockApi, MOCK_TOKEN, type MockApi } from './mock-api.ts';
 import { tempCtx, type TestCtx } from './helpers.ts';
@@ -341,5 +341,113 @@ test('an agent that dropped is not started again once a stop was asked for from 
     const logDir = join(ctx.cwd, '.scrutifai', `team-${team.id}`);
     assert.equal(lines(logDir, 'lead').filter((l) => l.fake).length, 1, 'the agent was started again');
     assert.deepEqual(states(api, 'Lead'), ['started', 'reconnecting']);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+// ---- an agent that ended by itself, and a message for it ----
+// 2026-12-30, three real teams: a worker that waits for messages ends its session after one or two empty waits,
+// whatever its prompt says. The messages that came later were never read.
+
+const starts = (dir: string, key: string) => lines(dir, key).filter((l) => l.fake);
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('an agent that ended by itself is started again with its history when a message comes for it', async () => {
+  const { api, ctx } = await setup({ SCRUTIFAI_FAKE_AGENT_DROP: 'ended' });
+  try {
+    const done = runTeam(ctx, { task: 'T', pollMs: 20, reconnect: fast, probe: async () => true });
+    await waitFor(() => ctx.lines.some((l) => l.startsWith("Lead's agent ended")));
+    const team = [...api.state.teams.values()][0];
+    const logDir = join(ctx.cwd, '.scrutifai', `team-${team.id}`);
+    team.members[0].unread_since = null;
+    await pause(150);
+    assert.equal(starts(logDir, 'lead').length, 1, 'nothing to read: it stays ended');
+    team.members[0].unread_since = '2026-12-30T10:00:00+00:00';
+    const again = await waitFor(() => starts(logDir, 'lead')[1]);
+    team.members[0].unread_since = null; // it read them
+    assert.deepEqual(again.args.slice(-2), ['--resume', 'fake-session-1']);
+    assert.equal(again.prompt, WAKE_PROMPT);
+    await waitFor(() => states(api, 'Lead').length === 2);
+    assert.deepEqual(states(api, 'Lead'), ['started', 'started']);
+    const pids = JSON.parse(readFileSync(join(ctx.home, '.scrutifai', 'teams', team.id, 'pids.json'), 'utf8'));
+    assert.equal(pids.filter((p: any) => p.label === 'Lead').length, 1); // the new process is the one stop ends
+    team.members[0].unread_since = '2026-12-30T10:05:00+00:00';
+    await pause(150);
+    assert.equal(starts(logDir, 'lead').length, 2, 'it runs: its own waiting call brings the message');
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('each new message starts an ended agent again, however often: it reads them, so this is no crash loop', async () => {
+  const { api, ctx } = await setup({ SCRUTIFAI_FAKE_AGENT_DROP: 'ended', SCRUTIFAI_FAKE_AGENT_DROP_ALWAYS: '1' });
+  try {
+    const done = runTeam(ctx, { task: 'T', pollMs: 20, reconnect: { ...fast, crashLimit: 2 }, probe: async () => true });
+    const team = await waitFor(() => [...api.state.teams.values()][0]);
+    const logDir = join(ctx.cwd, '.scrutifai', `team-${team.id}`);
+    for (let n = 1; n <= 5; n++) {
+      await waitFor(() => ctx.lines.filter((l) => l.startsWith("Lead's agent ended")).length === n);
+      team.members[0].unread_since = `2026-12-30T10:0${n}:00+00:00`;
+      await waitFor(() => starts(logDir, 'lead').length === n + 1);
+      team.members[0].unread_since = null;
+    }
+    assert.ok(!states(api, 'Lead').includes('failed'));
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('an agent that keeps ending without reading its message is given up, and the team page says so', async () => {
+  const { api, ctx } = await setup({ SCRUTIFAI_FAKE_AGENT_DROP: 'ended', SCRUTIFAI_FAKE_AGENT_DROP_ALWAYS: '1' });
+  try {
+    const done = runTeam(ctx, { task: 'T', pollMs: 20, reconnect: { ...fast, crashLimit: 3 }, probe: async () => true });
+    const team = await waitFor(() => [...api.state.teams.values()][0]);
+    team.members[0].unread_since = '2026-12-30T10:00:00+00:00';
+    await waitFor(() => states(api, 'Lead').includes('failed'));
+    const logDir = join(ctx.cwd, '.scrutifai', `team-${team.id}`);
+    assert.equal(starts(logDir, 'lead').length, 4); // the first start and three for the message
+    assert.match(api.requests.filter((r) => r.body?.state === 'failed').pop()!.body.detail, /ended 3 times without reading/);
+    await pause(200);
+    assert.equal(starts(logDir, 'lead').length, 4);
+    assert.equal(states(api, 'Lead').filter((s) => s === 'failed').length, 1); // said once
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('an ended agent is not started again while its computer does not run or the owner has it', async () => {
+  const { api, ctx } = await setup({ SCRUTIFAI_FAKE_AGENT_DROP: 'ended' });
+  try {
+    const done = runTeam(ctx, { task: 'T', pollMs: 20, reconnect: fast, probe: async () => true });
+    await waitFor(() => ctx.lines.some((l) => l.startsWith("Lead's agent ended")));
+    const team = [...api.state.teams.values()][0];
+    const logDir = join(ctx.cwd, '.scrutifai', `team-${team.id}`);
+    // a queued worker keeps the team itself going
+    team.members.push({ label: 'W1', role: 'worker', run_id: 'run-w1', status: 'queued', model: null, task: null, agent: { state: 'none', detail: null } });
+    for (const status of ['done', 'user_control']) { // user_control: a password pause, where its calls are refused
+      team.members[0].status = status;
+      team.members[0].unread_since = '2026-12-30T10:00:00+00:00';
+      await pause(150);
+      assert.equal(starts(logDir, 'lead').length, 1, status);
+    }
+    team.members[0].status = 'running'; // handed back: now it is started
+    await waitFor(() => starts(logDir, 'lead').length === 2);
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('an ended agent with no session to resume gets its prompt and a note', async () => {
+  const { api, ctx } = await setup({ SCRUTIFAI_FAKE_AGENT_MS: '0' }); // ends at once and names no session
+  try {
+    const done = runTeam(ctx, { task: 'T', pollMs: 20, reconnect: fast, probe: async () => true });
+    const team = await waitFor(() => [...api.state.teams.values()][0]);
+    team.members[0].unread_since = '2026-12-30T10:00:00+00:00';
+    const logDir = join(ctx.cwd, '.scrutifai', `team-${team.id}`);
+    const again = await waitFor(() => starts(logDir, 'lead')[1]);
+    assert.ok(!again.args.includes('--resume'));
+    assert.match(again.prompt, /You are Lead/);
+    assert.ok(again.prompt.endsWith(WAKE_NOTE));
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
   } finally { ctx.cleanup(); await api.close(); }
 });

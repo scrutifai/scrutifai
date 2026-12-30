@@ -26,7 +26,7 @@ import logging
 import mimetypes
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import pydantic
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, WebSocket
@@ -44,7 +44,7 @@ from api.hosts import HostCommandTimeout, HostError
 from core import caps, registry, start_route
 from core.extensions import emit_computer_ended, emit_computer_started, ext
 from core.compute.pool import pick_host, unavailable_hardware
-from core.hostproto import AddFiles, HandBack, PasswordPause, StartRun, StopRun, TakeControl
+from core.hostproto import AddFiles, HandBack, LoginWindow, PasswordPause, SendMessage, StartRun, StopRun, TakeControl
 from core.run_config import ClientRunConfig, ConfigError, RunConfig, validate
 from core.sessions.lifecycle import LIVE, Status, transition
 from core.settings import settings
@@ -101,6 +101,33 @@ class AddFilesIn(pydantic.BaseModel):
 
 class HandBackIn(pydantic.BaseModel):
     note: str | None = None
+
+
+class LoginIn(pydantic.BaseModel):
+    """The website to sign in to: "github.com" or a full http(s) address."""
+
+    url: str = pydantic.Field(min_length=1, max_length=2000)
+
+    @pydantic.field_validator("url")
+    @classmethod
+    def _web_address(cls, value: str) -> str:
+        url = value.strip()
+        if "://" not in url:
+            url = f"https://{url}"
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+            parts.port  # noqa: B018  (raises on a bad one)
+        except ValueError:
+            host = None
+        bad = any(c.isspace() or ord(c) < 32 for c in url)
+        if bad or not host or parts.scheme not in ("http", "https") or parts.username is not None or parts.password is not None:
+            raise ValueError("not a web address")
+        return url
+
+    @property
+    def site(self) -> str:
+        return urlsplit(self.url).hostname or ""
 
 
 class RunFileLinkIn(pydantic.BaseModel):
@@ -544,10 +571,33 @@ async def send_user_message(
     return None
 
 
+PASSWORD_NOTE = (
+    "The owner paused the recording, typed a password on this computer and gave it back to you. You were not shown "
+    "what they typed. Take a screenshot to see the screen as it is now, then go on."
+)
+
+
+async def password_steps(db: AsyncSession, runs: list[Run]) -> dict[uuid.UUID, str]:
+    """How far the password pause of each run is, for the runs that are in one: "pausing" (asked for; the recording may
+    still run) or "ready" (the host has stopped it: the owner may type). It ends with the hand back."""
+    ids = [r.id for r in runs if r.status == Status.user_control.value]
+    if not ids:
+        return {}
+    kinds = ("takeover", "password_pause", "recording_paused", "handback")
+    rows = await db.execute(
+        select(RunEvent.run_id, RunEvent.kind).distinct(RunEvent.run_id)
+        .where(RunEvent.run_id.in_(ids), RunEvent.kind.in_(kinds))
+        .order_by(RunEvent.run_id, RunEvent.id.desc())
+    )
+    steps = {"password_pause": "pausing", "recording_paused": "ready"}
+    return {rid: steps[kind] for rid, kind in rows if kind in steps}
+
+
 async def hand_back_run(db: AsyncSession, hub, run: Run, note: str | None) -> str | None:
     """Give the desktop back to the agent. The caller has locked the run and checked it is under user control.
     Returns the host's error, with the run put back under user control, else None. Commits."""
     run_id = run.id
+    password = bool(await password_steps(db, [run]))
     # The idle clock restarts here, or a long takeover would idle-stop the run before the agent resumes.
     run.last_activity_at = datetime.now(timezone.utc)
     await _set_status(db, run, Status.running)
@@ -558,6 +608,9 @@ async def hand_back_run(db: AsyncSession, hub, run: Run, note: str | None) -> st
             await _set_status(db, run, Status.user_control)
         return error
     await record_event(db, run, "handback", {"note": note})
+    if password and is_external(run.config):
+        # The host's summary cannot reach the owner's own agent, which may be waiting for this login.
+        await record_event(db, run, "user_message", {"text": PASSWORD_NOTE, "system": True})
     return None
 
 
@@ -666,6 +719,113 @@ async def password_pause(
         events = [("status", {"status": Status.user_control.value, "reason": None}), ("takeover", {}), *events]
     await record_events(db, run, events)
     return {"id": str(run.id), "status": run.status}
+
+
+# -- the private login window -------------------------------------------------------------------------
+
+LOGIN_WAIT_S = 75.0  # the host gives `open` 70 s (host_agent/supervisor.py LOGIN_SECONDS)
+
+
+def login_note(site: str) -> str:
+    return (
+        f"The owner signed in to {site} for you, in a private window you were not shown. The signed-in browser is on "
+        'your screen now, in the window "Signed-in browser": use it with the mouse and keyboard and read it from '
+        "screenshots. Files it downloads are in /downloads. It cannot upload files, and it has no developer tools. If "
+        'the site asks for a password again, ask the owner to press "Log in to a website" once more: never ask them to '
+        "type a password on your screen."
+    )
+
+
+async def login_windows(db: AsyncSession, runs: list[Run]) -> dict[uuid.UUID, dict]:
+    """The private login window of each live run that has one: {"state": "ready" (the owner is signing in, the agent
+    cannot see it) or "shared" (the agent has the signed-in browser), "site": its host name}. None while
+    `settings.login_window` is off, so the page and the private screen's websocket have none either."""
+    if not settings.login_window:
+        return {}
+    ids = [r.id for r in runs if r.status in (Status.running.value, Status.user_control.value)]
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(RunEvent.run_id, RunEvent.payload).distinct(RunEvent.run_id)
+        .where(RunEvent.run_id.in_(ids), RunEvent.kind == "login_window")
+        .order_by(RunEvent.run_id, RunEvent.id.desc())
+    )
+    return {rid: {"state": p["state"], "site": p.get("site", "")} for rid, p in rows if p.get("state") in ("ready", "shared")}
+
+
+async def _login_run(db: AsyncSession, user: User, run_id: str) -> Run:
+    """The user's own live run, locked. An admin gets no login window on somebody else's computer."""
+    if not settings.login_window:
+        raise HTTPException(404, "the login window is switched off")
+    run = await _user_run(db, user.id, run_id, lock=True)
+    _require(run, Status.running, Status.user_control)
+    return run
+
+
+async def _login(db: AsyncSession, hub, run: Run, action: str, url: str = "") -> dict:
+    """Send one LoginWindow and return the host's data, or raise the 502. The row is not locked while the host works:
+    a browser takes seconds to open."""
+    name = await _host_name(db, run)
+    run.last_activity_at = datetime.now(timezone.utc)
+    await db.commit()
+    if name is None:
+        await _fail_502(db, "run has no host")
+    msg = LoginWindow(req_id=_req(), run_id=str(run.id), action=action, url=url)
+    try:
+        reply = await hub.command(name, msg, timeout=LOGIN_WAIT_S)
+    except HostError as e:
+        await _fail_502(db, f"{type(e).__name__}: {e}")
+    if not reply.ok:
+        await _fail_502(db, reply.error or "refused")
+    return reply.data or {}
+
+
+async def _login_state(db: AsyncSession, user: User, run_id: str, state: str, site: str) -> dict:
+    run = await _login_run(db, user, run_id)  # locked again: it may have stopped meanwhile
+    await record_event(db, run, "login_window", {"state": state, "site": site})
+    return {"id": str(run.id), "login": None if state == "closed" else {"state": state, "site": site}}
+
+
+@router.post("/runs/{run_id}/login")
+async def open_login(
+    run_id: str, body: LoginIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_db), hub=Depends(get_hub)
+):
+    """Open the private login window at a website. The agent's window on it, if it had one, is closed first."""
+    run = await _login_run(db, user, run_id)
+    await _login(db, hub, run, "open", body.url)
+    return await _login_state(db, user, run_id, "ready", body.site)
+
+
+@router.post("/runs/{run_id}/login/done")
+async def login_done(
+    run_id: str, user: User = Depends(current_user), db: AsyncSession = Depends(get_db), hub=Depends(get_hub)
+):
+    """The owner is signed in: give the agent the browser, and tell it."""
+    run = await _login_run(db, user, run_id)
+    now = (await login_windows(db, [run])).get(run.id)
+    if now is None or now["state"] != "ready":
+        raise HTTPException(409, "there is no open login window")
+    await _login(db, hub, run, "share")
+    out = await _login_state(db, user, run_id, "shared", now["site"])
+    run = await _login_run(db, user, run_id)
+    text = login_note(now["site"])
+    if is_external(run.config):
+        await record_event(db, run, "user_message", {"text": text, "system": True})
+    elif (error := await _send(db, hub, run, SendMessage(req_id=_req(), run_id=str(run.id), text=text))) is not None:
+        log.warning("run %s: the agent was not told of the login: %s", run.id, error)
+    await db.commit()
+    return out
+
+
+@router.post("/runs/{run_id}/login/cancel")
+async def login_cancel(
+    run_id: str, user: User = Depends(current_user), db: AsyncSession = Depends(get_db), hub=Depends(get_hub)
+):
+    """The owner gave up. A browser the agent already had is given back to it, else the login window ends."""
+    run = await _login_run(db, user, run_id)
+    now = (await login_windows(db, [run])).get(run.id) or {"site": ""}
+    data = await _login(db, hub, run, "cancel")
+    return await _login_state(db, user, run_id, "shared" if data.get("shared") else "closed", now["site"])
 
 
 @router.post("/runs/{run_id}/hand-back")
@@ -968,6 +1128,40 @@ async def events_ws(websocket: WebSocket, run_id: str, db: AsyncSession = Depend
             for t in tasks:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await t
+
+
+@router.websocket("/runs/{run_id}/login/live")
+async def login_ws(websocket: WebSocket, run_id: str, db: AsyncSession = Depends(get_db), hub=Depends(get_hub)) -> None:
+    """The private login window's screen, for the run's owner only (not an admin), and only while they are signing in.
+    What passes here is read and kept nowhere."""
+    run = await _ws_run(websocket, db, run_id)
+    if run is not None:
+        user = await websocket_user(websocket, db)
+        now = (await login_windows(db, [run])).get(run.id)
+        if user is None or run.user_id != user.id or now is None or now["state"] != "ready":
+            run = None
+    await db.commit()
+    if run is None:
+        if not getattr(websocket.state, "closed", False):
+            await websocket.close(code=POLICY_VIOLATION)
+        return
+    offered = websocket.scope.get("subprotocols") or []
+    await websocket.accept(subprotocol="binary" if "binary" in offered else None)
+    try:
+        tunnel = await hub.open_tunnel(run, screen="login")
+    except HostError as e:
+        log.warning("run %s: login window unavailable: %s", run.id, e)
+        with contextlib.suppress(Exception):
+            await websocket.close(code=INTERNAL_ERROR)
+        return
+    try:
+        await tunnel.pipe(websocket)
+    except Exception:  # noqa: BLE001
+        log.exception("run %s: login relay", run.id)
+    finally:
+        await tunnel.close()
+        with contextlib.suppress(Exception):
+            await websocket.close()
 
 
 @router.websocket("/runs/{run_id}/live")

@@ -9,6 +9,7 @@ import {
   channelsOf,
   chatTabs,
   focusView,
+  hasOverview,
   groupOf,
   groupSize,
   groups,
@@ -223,6 +224,25 @@ test('third level: the Overview and the rail draw the group Leads under their su
   assert.match(overview, /team-tree-subgroup/)
   const tabsSrc = readFileSync(new URL('./components/team/TreeTabs.tsx', import.meta.url), 'utf8')
   assert.match(tabsSrc, /shownChannels\(members, tab\)/)
+})
+
+test('the Overview is there from two computers up, with or without sub-Leads', () => {
+  assert.equal(hasOverview(FLAT.slice(0, 1)), false)
+  assert.equal(hasOverview(FLAT.slice(0, 2)), true)
+  assert.equal(hasOverview(FLAT), true)
+  assert.equal(hasOverview(TREE), true)
+  const page = readFileSync(new URL('./pages/TeamView.tsx', import.meta.url), 'utf8')
+  assert.match(page, /\{canOverview && !stopped && <ViewSwitch/)
+  assert.doesNotMatch(page, /tree && overview/) // the arrows, the voice bar and the page agree on which view is shown
+})
+
+test('Stepping away: the button follows the server, and pressing it opens the chat where the Lead asks', () => {
+  const page = readFileSync(new URL('./pages/TeamView.tsx', import.meta.url), 'utf8')
+  assert.match(page, /<AwayButton away=\{!!feed\.away_at\} onAway=\{setAway\} \/>/)
+  assert.match(page, /if \(away\) setView\(\(v\) => \(\{ \.\.\.v, tab: 'Lead', open: true, panel: 'chat' \}\)\)/)
+  const src = readFileSync(new URL('./components/team/Away.tsx', import.meta.url), 'utf8')
+  const listed: readonly string[] = TEAM_STRINGS
+  for (const [, a, b] of src.matchAll(/\bt\((?:'([^']*)'|"([^"]*)")\)/g)) assert.ok(listed.includes(a ?? b), a ?? b)
 })
 
 for (const lang of ['ar-PS', 'ar-SD', 'so', 'tr', 'ur']) {

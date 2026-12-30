@@ -70,6 +70,13 @@ test('team: Lead first, then each accepted worker gets its agent exactly once, e
     const w1 = await waitFor(() => logLines(logDir, 'w1')[0]);
     assert.ok(w1.args.includes('claude-sonnet-5-5'));
     assert.match(w1.prompt, /List ten grants with deadlines/);
+    assert.doesNotMatch(w1.prompt, /has not given you a task yet/);
+    // a worker that started with the team has no task: it waits for the Lead and reads the brief as background only
+    team.members.push({ label: 'W3', role: 'worker', run_id: 'run-w3', status: 'running', model: 'claude-sonnet-5-5',
+      task: null, agent: { state: 'none', detail: null } });
+    const w3 = await waitFor(() => logLines(logDir, 'w3')[0]);
+    assert.match(w3.prompt, /has not given you a task yet\. Do not start any work\./);
+    assert.match(w3.prompt, /For background only[^\n]*\n\nFind UK grants/);
     // several more polls: still one start
     const polls = api.requests.filter((r) => r.method === 'GET').length;
     await waitFor(() => api.requests.filter((r) => r.method === 'GET').length > polls + 5);
@@ -96,7 +103,7 @@ test('team: Lead first, then each accepted worker gets its agent exactly once, e
 
     const pids = JSON.parse(readFileSync(join(ctx.home, '.scrutifai', 'teams', team.id, 'pids.json'), 'utf8'));
     const agentPids = pids.filter((p: any) => p.label !== 'launcher').map((p: any) => p.pid);
-    assert.equal(agentPids.length, 2);
+    assert.equal(agentPids.length, 3);
     assert.ok(agentPids.every(isAlive));
 
     team.stopped_at = new Date().toISOString();

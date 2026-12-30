@@ -3,11 +3,18 @@
 // A stopped computer that is big shows `recording` where its screen was (Recordings.tsx).
 // A member's job title ("QA tester") follows its label. With `onJob` the owner can set or change it here: the pencil
 // opens a one-line box, Enter saves and Escape cancels.
-import { useState, type ComponentType, type ReactNode } from 'react'
+// With `onPassword` the big one has "Pause recording and enter password" (PasswordPause.tsx).
+// With `onLogin` it has "Log in to a website", which shows a private browser in place of the screen (LoginWindow.tsx).
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import LiveView from '../LiveView'
 import { t } from '../../i18n'
-import { JOB_MAX, agentProblem, cleanJob, firstLine, memberName, memberState, screenClass, type TeamMember } from '../../team'
+import {
+  JOB_MAX, agentProblem, cleanJob, firstLine, loginStep, memberName, memberState, ownerCanType, passwordStep, screenClass, type LoginPress, type PasswordPress,
+  type TeamMember,
+} from '../../team'
 import { GpuBadge } from './GpuSwitch'
+import LoginBar, { LoginButton } from './LoginWindow'
+import PasswordBar, { PasswordButton } from './PasswordPause'
 import type { ScreenProps } from './source'
 
 const LIVE = ['running', 'user_control']
@@ -100,7 +107,7 @@ function MemberJob({ m, onJob }: { m: TeamMember; onJob?: SaveJob }) {
   )
 }
 
-export function MemberHead({ m, model, big, onJob }: { m: TeamMember; model: string | null; big: boolean; onJob?: SaveJob }) {
+export function MemberHead({ m, model, big, onJob, action }: { m: TeamMember; model: string | null; big: boolean; onJob?: SaveJob; action?: ReactNode }) {
   const state = memberState(m)
   const problem = agentProblem(m)
   const task = m.task ? firstLine(m.task).first : ''
@@ -129,6 +136,7 @@ export function MemberHead({ m, model, big, onJob }: { m: TeamMember; model: str
         {state === 'Working' || state === 'Thinking' ? <Dots label={m.label} /> : null}
         {state === 'Reconnecting' ? t('Reconnecting…') : t(state)}
       </span>
+      {action}
     </div>
   )
 }
@@ -144,6 +152,8 @@ export default function ScreenCard({
   overlay,
   recording,
   onJob,
+  onPassword,
+  onLogin,
 }: {
   m: TeamMember
   big: boolean
@@ -155,14 +165,96 @@ export default function ScreenCard({
   overlay?: ReactNode // over the screen, taking no clicks of its own (voice mode's bar, VoiceMode.tsx)
   recording?: ReactNode // a stopped computer's recording or its "no recording" line, in place of the screen
   onJob?: SaveJob // the owner sets or changes this member's job title (null: none)
+  onPassword?: (press: 'pause' | 'back') => Promise<void> // pause the recording for a password, or give the computer back
+  onLogin?: (press: 'open' | 'done' | 'cancel', url?: string) => Promise<void> // the private login window
 }) {
   const live = LIVE.includes(m.status)
-  const props = { runId: m.run_id, active: live && stream, interactive: big && m.status === 'running' }
+  const [pressed, setPressed] = useState<PasswordPress>(null)
+  const [refused, setRefused] = useState<PasswordPress>(null)
+  // The feed has caught up with the press (or the computer stopped): from here on it tells the step by itself.
+  useEffect(() => {
+    setPressed(null)
+    setRefused(null)
+  }, [m.status])
+  const step = passwordStep(m, pressed)
+  // The private login window. Its state is the feed's too, so a reloaded page shows the window again.
+  const [loginPressed, setLoginPressed] = useState<LoginPress>(null)
+  const [loginRefused, setLoginRefused] = useState<LoginPress>(null)
+  const [asking, setAsking] = useState(false)
+  const [shared, setShared] = useState(false)
+  useEffect(() => {
+    setLoginPressed(null)
+    setLoginRefused(null)
+    setAsking(false)
+  }, [m.status, m.login?.state])
+  const login = onLogin && big ? loginStep(m, loginPressed) : 'off'
+  const inLogin = login === 'ready' || login === 'closing'
+  const props: ScreenProps = {
+    runId: m.run_id,
+    active: live && stream,
+    // Locked while the private window opens: a password typed then would go to the agent's screen.
+    interactive: big && (inLogin ? login === 'ready' : login !== 'opening' && ownerCanType(step)),
+    path: inLogin ? 'login/live' : 'live',
+  }
+
+  async function pressLogin(what: 'open' | 'done' | 'cancel', url?: string) {
+    setLoginPressed(what)
+    setLoginRefused(null)
+    setShared(false)
+    try {
+      await onLogin?.(what, url)
+      setShared(what === 'done')
+    } catch {
+      setLoginPressed(null)
+      setLoginRefused(what)
+    }
+  }
+
+  async function press(what: 'pause' | 'back') {
+    setPressed(what) // at once: the keyboard is locked before the server has answered
+    setRefused(null)
+    try {
+      await onPassword?.(what)
+    } catch {
+      setPressed(null)
+      setRefused(what)
+    }
+  }
+
   return (
     <div className={`${screenClass(big, m.role)}${extra ? ` ${extra}` : ''}`} data-member={m.label}>
-      <MemberHead m={m} model={model} big={big} onJob={onJob} />
+      <MemberHead
+        m={m}
+        model={model}
+        big={big}
+        onJob={onJob}
+        action={
+          <>
+            {login === 'offer' && step === 'offer' && !asking && <LoginButton onAsk={() => setAsking(true)} />}
+            {big && onPassword && step === 'offer' && (login === 'offer' || login === 'off') && <PasswordButton onPause={() => void press('pause')} />}
+          </>
+        }
+      />
+      {big && onPassword && <PasswordBar step={step} failed={refused} onEntered={() => void press('back')} />}
+      {onLogin && (step === 'offer' || inLogin) && (
+        <LoginBar
+          step={login}
+          site={m.login?.site ?? ''}
+          asking={asking}
+          shared={shared && m.login?.state === 'shared'}
+          failed={loginRefused}
+          onOpen={(url) => void pressLogin('open', url)}
+          onDone={() => void pressLogin('done')}
+          onCancel={() => void pressLogin('cancel')}
+          onClose={() => {
+            setAsking(false)
+            setShared(false)
+            setLoginRefused(null)
+          }}
+        />
+      )}
       <div className="team-card-screen">
-        {recording ?? (Screen ? <Screen {...props} /> : <LiveView {...props} />)}
+        {recording ?? (Screen ? <Screen {...props} /> : <LiveView key={props.path} {...props} />)}
         {overlay}
       </div>
       {!big && (

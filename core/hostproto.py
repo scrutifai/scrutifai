@@ -139,6 +139,20 @@ class PasswordPause(BaseModel):
     run_id: str
 
 
+class LoginWindow(BaseModel):
+    """The private login window (images/linux-desktop-v1/login.py): a browser on its own screen, run by its own Linux
+    user, where the owner signs in to a website and the agent sees nothing. "open": show `url` there and take the
+    agent's window on it away. "share": give the agent that window (the owner pressed Done). "cancel": share again what
+    was shared before, else end the browser. The host replies when it is done; for "cancel" `Reply.data` is {"shared":
+    bool}. An older host agent answers "bad message", an older computer image is refused."""
+
+    type: Literal["login_window"] = "login_window"
+    req_id: str
+    run_id: str
+    action: Literal["open", "share", "cancel"]
+    url: str = ""  # "open" only
+
+
 class HandBack(BaseModel):
     type: Literal["hand_back"] = "hand_back"
     req_id: str
@@ -241,6 +255,9 @@ class OpenTunnel(BaseModel):
     req_id: str
     run_id: str
     tunnel_id: str
+    # "login": the private login window's own screen. Only asked for after a LoginWindow "open" succeeded, so a host
+    # from before this field, which would answer with the agent's desktop, never gets it.
+    screen: Literal["desktop", "login"] = "desktop"
 
 
 Message = Annotated[
@@ -253,6 +270,7 @@ Message = Annotated[
     | AddFiles
     | TakeControl
     | PasswordPause
+    | LoginWindow
     | HandBack
     | StopRun
     | HoldRun

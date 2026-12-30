@@ -80,7 +80,7 @@ def test_create_and_destroy(runner):
     assert hc["ShmSize"] == 2 * 1024**3
     assert hc["NanoCpus"] == 8 * 10**9
     assert hc["Memory"] == 8 * 1024**3
-    assert set(hc["Tmpfs"]) == {"/tmp", "/home/agent", "/rec"}
+    assert set(hc["Tmpfs"]) == {"/tmp", "/home/agent", "/rec", "/login", "/downloads", "/tmp/.X11-unix"}
     assert all("noexec" in opts for opts in hc["Tmpfs"].values())
     assert c.attrs["Config"]["User"] == "1000:1000"
     assert c.labels[LABEL] == run_id

@@ -541,7 +541,7 @@ def _migration():
     return mig
 
 
-def test_migration_0059_comes_after_0058_and_is_the_one_head():
+def test_migration_0059_comes_after_0058_and_there_is_one_head():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
@@ -549,7 +549,7 @@ def test_migration_0059_comes_after_0058_and_is_the_one_head():
     assert (mig.revision, mig.down_revision) == ("0059_github_repos", "0058_run_team_job")
     cfg = Config()
     cfg.set_main_option("script_location", str(ROOT / "db" / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0059_github_repos"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["0061_team_away"]
 
 
 async def test_migration_0059_adds_the_table_and_the_column_and_its_downgrade_drops_them(db):

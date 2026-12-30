@@ -71,6 +71,11 @@ export function isTree(members: TeamMember[]): boolean {
   return members.some((m) => groupOf(m.label) !== null)
 }
 
+// The Focus/Overview switch: any team with two computers or more (owner 2026-12-29; it was for teams with sub-Leads).
+export function hasOverview(members: TeamMember[]): boolean {
+  return members.length >= 2
+}
+
 // Where a member talks by default: its group's channel.
 export function memberChannel(label: string): string {
   const g = groupOf(label)

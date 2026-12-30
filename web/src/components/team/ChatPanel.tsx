@@ -8,6 +8,7 @@ import { hasFiles, uploadFiles, useNoFileOpen } from '../FileDrop'
 import { isRtl, t } from '../../i18n'
 import { CHANNEL, OWNER, arrow, canMessage, firstLine, forOwner, isActive, isSystem, memberName, nameOf, shouldStick, tabs, timeline, type TeamFeed, type TeamMember, type TeamPin } from '../../team'
 import { addedLine, droppedFiles, shownPath, teamUploadPath, uploadTarget, type DropEntry } from '../../teamFiles'
+import { AwayNote } from './Away'
 import { channelMembers, isChannel, isTree, pinsFor, treeTimeline } from '../../teamTree'
 import TreeTabs from './TreeTabs'
 import { useVoice } from '../../useVoice'
@@ -290,6 +291,7 @@ export default function ChatPanel({
           </button>
         </span>
       </div>
+      {!stopped && feed.away_at && <AwayNote />}
       {tree ? (
         <TreeTabs members={members} tab={tab} focus={focus ?? 'Lead'} counts={counts} onTab={onTab} />
       ) : (

@@ -104,7 +104,9 @@ export function listUrl(env: NodeJS.ProcessEnv, settings: Record<string, string>
 
 /** At most `max` bytes of an answer. null: it is longer, so it is not what was asked for. */
 async function bodyOf(res: Response, max: number): Promise<Buffer | null> {
-  const declared = Number(res.headers.get('content-length'));
+  // A compressed answer states the length of its compressed form, which for a file of a few bytes is the longer
+  // one. What is read below is the file itself, and that is counted in every case.
+  const declared = res.headers.get('content-encoding') ? NaN : Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > max) return null;
   if (!res.body) return Buffer.alloc(0);
   const parts: Buffer[] = [];

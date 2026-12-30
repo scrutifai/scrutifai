@@ -109,6 +109,41 @@ async def test_feed_merges_team_owner_and_agent_messages(client, db, hub):
     assert feed["pins"] == [] and feed["stopped_at"] is None
 
 
+async def _host_event(db, run_id, kind):
+    """What the host sends for a run, stored as api/hosts.py stores it."""
+    db.add(RunEvent(run_id=run_id, kind=kind, payload={}))
+    await db.commit()
+
+
+async def test_feed_says_how_far_a_password_pause_is(client, db, hub):
+    """The page lets the owner type only at "ready": the host has stopped the recording by then."""
+    team = await _create(client, db, workers=1)
+    ids = _ids(team)
+    await _all_running(db, team["id"])
+
+    async def password() -> dict:
+        feed = (await client.get(f"/teams/{team['id']}", headers=H)).json()
+        return {m["label"]: m["password"] for m in feed["members"]}
+
+    async def act(action):
+        r = await client.post(f"/runs/{ids['Lead']}/{action}", json={}, headers=H)
+        assert r.status_code == 200, r.text
+
+    assert await password() == {"Lead": None, "W1": None}
+    await act("password-pause")
+    assert await password() == {"Lead": "pausing", "W1": None}
+    await _host_event(db, ids["Lead"], "recording_paused")
+    await _host_event(db, ids["Lead"], "control_ready")
+    assert await password() == {"Lead": "ready", "W1": None}
+    await act("hand-back")
+    assert await password() == {"Lead": None, "W1": None}
+    # an ordinary takeover after it is not a password pause, and a second pause starts at "pausing" again
+    await act("take-control")
+    assert await password() == {"Lead": None, "W1": None}
+    await act("password-pause")
+    assert await password() == {"Lead": "pausing", "W1": None}
+
+
 async def test_owner_team_post_reaches_each_member_as_owner(client, db, hub):
     team = await _create(client, db)
     ids = _ids(team)

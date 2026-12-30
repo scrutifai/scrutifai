@@ -30,7 +30,7 @@ RUN printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-backp
 # The desktop: a virtual screen, the VNC stream, XFCE with its file manager, terminal, text editor and image viewer,
 # Chromium and fonts.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        xvfb x11vnc xdotool x11-utils x11-xserver-utils imagemagick dbus-x11 \
+        xvfb x11vnc tigervnc-viewer xdotool x11-utils x11-xserver-utils imagemagick dbus-x11 \
         xfce4 xfce4-terminal thunar mousepad ristretto \
         chromium fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-dejavu \
         python3 python3-pip python3-venv curl wget jq ca-certificates unzip procps git gnupg \
@@ -108,6 +108,12 @@ RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-
     && echo '{"PasswordManagerEnabled": false}' > /etc/chromium/policies/managed/scrutifai.json \
     && chmod 644 /etc/chromium/policies/managed/scrutifai.json
 
+# The private login window (login.py) runs as a third user, so the agent cannot read the passwords and cookies in it.
+# Its browser rules are readable by that user only: the agent's own Chromium keeps its developer tools.
+RUN groupadd -g 1002 login && useradd -r -u 1002 -g 1002 -M -d /login -s /usr/sbin/nologin login
+COPY linux-desktop-v1/login-policy.json /etc/chromium/policies/managed/login.json
+RUN chown 0:1002 /etc/chromium/policies/managed/login.json && chmod 640 /etc/chromium/policies/managed/login.json
+
 # The home skeleton. entrypoint.sh copies it into the tmpfs home at start.
 #   .pki/nssdb: Chromium's certificate database, empty here. The local build adds the PC's certificate to it.
 #   .config/opencode/plugins/guard.js: the guard for opencode, should a pack add opencode. It is not in the base.
@@ -142,18 +148,27 @@ RUN --mount=type=bind,source=linux-desktop-v1/look,target=/look \
 # The Knowledge Database: short notes the agent searches with grep. The base holds the notes for its own programs.
 # A pack brings the notes for its program (images/packs/<id>/knowledge goes to /knowledge/<id>).
 COPY linux-desktop-v1/knowledge/libreoffice /knowledge/libreoffice
+COPY linux-desktop-v1/knowledge/gantt /knowledge/gantt
 RUN chmod -R a+rX /knowledge
+
+# gantt: the project board of a job, kept by commands. It draws a Calc workbook that stays open on the desktop and
+# writes the record of the job as an Excel file (uno and openpyxl, both above). One file, the same one that the
+# community pack "gantt" installs on a computer whose image does not have it yet.
+COPY linux-desktop-v1/gantt.py /usr/local/bin/gantt
+RUN chmod 755 /usr/local/bin/gantt && gantt --version \
+    && python3 -c "import importlib.machinery as m, importlib.util as u; l = m.SourceFileLoader('gantt', '/usr/local/bin/gantt'); g = u.module_from_spec(u.spec_from_loader('gantt', l)); l.exec_module(g); import uno, openpyxl"
 
 # The tools that drive the desktop, last, so a change rebuilds only these small layers.
 #   /etc/scrutifai/base.json   this image's version and its own programs
 #   /etc/scrutifai/packs/      one record per installed pack, written by the pack's install (images/packs/lib.sh)
 #   /etc/scrutifai/packs.json  written by the local build's last step: what this computer has (desktop_mcp.py reads it)
 # The click and key recorder of a takeover (linux-desktop-v1/inputlog.py) is not part of this image.
-COPY linux-desktop-v1/desktop_mcp.py linux-desktop-v1/checkfile.py linux-desktop-v1/freeze.py base/smoke.sh /opt/desk/
+COPY linux-desktop-v1/desktop_mcp.py linux-desktop-v1/checkfile.py linux-desktop-v1/freeze.py linux-desktop-v1/login.py \
+    base/smoke.sh /opt/desk/
 COPY linux-desktop-v1/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY base/base.json /etc/scrutifai/base.json
 RUN chmod 755 /usr/local/bin/entrypoint.sh /opt/desk/desktop_mcp.py /opt/desk/checkfile.py \
-        /opt/desk/freeze.py /opt/desk/smoke.sh \
+        /opt/desk/freeze.py /opt/desk/login.py /opt/desk/smoke.sh \
     && mkdir -p /etc/scrutifai/packs \
     && sed -i "s/\"version\": \"dev\"/\"version\": \"$BASE_VERSION\"/" /etc/scrutifai/base.json \
     && python3 -c 'import json; d = json.load(open("/etc/scrutifai/base.json")); assert d["version"] and d["apps"]' \

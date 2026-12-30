@@ -1,4 +1,5 @@
-// A tree team's Overview (docs/superpowers/specs/2026-12-19-team-gpu-and-layouts-design.md L15): the Lead's screen on
+// The Overview of a team with two computers or more. A team with no sub-Leads (at most 4 computers): the Lead's screen
+// over its workers' screens, as large as the space allows (.is-few). A tree team's (docs/superpowers/specs/2026-12-19-team-gpu-and-layouts-design.md L15): the Lead's screen on
 // top (with its own workers), and one column per sub-Lead under it: the sub-Lead's screen over its workers' screens.
 // The experimental third level: under those, one narrow column per group Lead, its screen over its workers' screens,
 // one under the other. Clicking a screen focuses it. Screens stream only while on screen.
@@ -9,7 +10,7 @@ import { groupSize, groups } from '../../teamTree'
 import { Tile, computers, groupTask, type TileProps } from './TeamRail'
 import '../../teamTree.css'
 
-// The header's Focus/Overview switch, for a tree team only.
+// The header's Focus/Overview switch, for a team with two computers or more (hasOverview).
 export function ViewSwitch({ overview, onChange }: { overview: boolean; onChange: (overview: boolean) => void }) {
   return (
     <span className="team-seg" role="group" aria-label={t('Team view')}>
@@ -42,6 +43,7 @@ function savedZoom(): number {
 export default function Overview({ members, ...tile }: TileProps & { members: TeamMember[] }) {
   const [main, ...subs] = groups(members)
   const [zoom, setZoom] = useState(savedZoom)
+  const few = subs.length === 0
   const box = useRef<HTMLElement>(null)
   const tree = useRef<HTMLDivElement>(null)
   const set = (z: number) => {
@@ -98,17 +100,18 @@ export default function Overview({ members, ...tile }: TileProps & { members: Te
           {t('Fit')}
         </button>
       </div>
-      <div ref={tree} className="team-overview-tree" style={{ width: base > 0 ? Math.round(base * zoom) : undefined, ['--tz' as string]: zoom }}>
+      <div ref={tree} className={`team-overview-tree${few ? ' is-few' : ''}`} style={{ width: base > 0 ? Math.round(base * zoom) : undefined, ['--tz' as string]: zoom }}>
       <div className="team-overview-top">
         {main.lead && <Tile m={main.lead} {...tile} />}
         {main.workers.length > 0 && (
-          <div className="team-tree-row">
+          <div className="team-tree-row" data-count={main.workers.length}>
             {main.workers.map((w) => (
-              <Tile key={w.run_id} m={w} small {...tile} />
+              <Tile key={w.run_id} m={w} small={!few} {...tile} />
             ))}
           </div>
         )}
       </div>
+      {!few && (
       <div className="team-overview-cols" style={{ gridTemplateColumns: `repeat(${Math.max(subs.length, 1)}, minmax(0, 1fr))` }}>
         {subs.map((g) => (
           <section key={g.key} className="team-tree-group" aria-label={t('Group {name}', { name: g.key })}>
@@ -147,6 +150,7 @@ export default function Overview({ members, ...tile }: TileProps & { members: Te
           </section>
         ))}
       </div>
+      )}
       </div>
     </main>
   )

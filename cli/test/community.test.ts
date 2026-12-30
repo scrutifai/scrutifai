@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { appsCommand, appsStatus, SAY as APPS_SAY } from '../src/apps.ts';
 import {
   CommunityError, downloadPack, fetchList, LIST_URL, listUrl, parseList, plainPath, pruneCommunity, SAY, SETTING, wantedFrom,
@@ -38,7 +39,7 @@ function pack(id: string, o: { name?: string; needs?: string[]; author?: string;
 interface Site { url: string; served: string[]; files: Map<string, string | Buffer>; close: () => Promise<void> }
 
 /** A web server on this PC with a list and its packs' files, as the public list is laid out. */
-async function site(packs: Made[], removed: { id: string; reason: string }[] = []): Promise<Site> {
+async function site(packs: Made[], removed: { id: string; reason: string }[] = [], o: { compressed?: boolean } = {}): Promise<Site> {
   const files = new Map<string, string | Buffer>();
   files.set('/index.json', JSON.stringify({ format: 1, packs: packs.map((p) => p.entry), removed }));
   for (const p of packs) for (const [path, body] of Object.entries(p.files)) files.set(`/packs/${p.id}/${path}`, body);
@@ -47,7 +48,10 @@ async function site(packs: Made[], removed: { id: string; reason: string }[] = [
     served.push(req.url ?? '');
     const body = files.get(req.url ?? '');
     if (body === undefined) { res.writeHead(404).end('no'); return; }
-    res.writeHead(200).end(body);
+    if (!o.compressed) { res.writeHead(200).end(body); return; }
+    // The way GitHub sends a file: compressed, with the length of the compressed form.
+    const packed = gzipSync(body);
+    res.writeHead(200, { 'content-encoding': 'gzip', 'content-length': packed.byteLength }).end(packed);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address() as AddressInfo;
@@ -179,6 +183,25 @@ test('a download: every file as the list names it, or the pack stays as it was',
       await assert.rejects(downloadPack(l2, l2.packs.get('liar')!, p.inst.dir), (e: Error) => e instanceof CommunityError);
       assert.ok(!existsSync(communityDir(p, 'liar')));
     } finally { await s2.close(); }
+  } finally { p.done(); await s.close(); }
+});
+
+test('a download: a very small file that the server sends compressed', async () => {
+  // Compressed, a file of a few bytes is longer than it is plain, and content-length names the compressed form.
+  // The public list is served this way: a 40-byte settings file was refused as "changed" (0.3.4).
+  const made = pack('tiny', { extra: { 'home/.toolrc': 'a=1\n' } });
+  assert.ok(gzipSync('a=1\n').byteLength > 4);
+  const s = await site([made], [], { compressed: true });
+  const p = pc();
+  try {
+    const list = await fetchList(s.url);
+    const entry = list.packs.get('tiny')!;
+    await downloadPack(list, entry, p.inst.dir);
+    for (const [path, body] of Object.entries(made.files)) assert.equal(readFileSync(join(communityDir(p, 'tiny'), ...path.split('/')), 'utf8'), body);
+    // a compressed file that is longer than the list says is still refused
+    s.files.set('/packs/tiny/home/.toolrc', 'a=1\nb=2\n');
+    await assert.rejects(downloadPack(list, entry, p.inst.dir), (e: Error) => e instanceof CommunityError && e.message.includes('are not the ones the community list names'));
+    assert.equal(readFileSync(join(communityDir(p, 'tiny'), 'home', '.toolrc'), 'utf8'), 'a=1\n');
   } finally { p.done(); await s.close(); }
 });
 

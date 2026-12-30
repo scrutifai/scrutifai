@@ -79,7 +79,7 @@ def test_a_kept_run_gets_a_home_volume_of_its_own_and_the_shared_folder_is_kept(
     assert kw["volumes"] == {
         TEAM: {"bind": "/home/agent/team", "mode": "rw"}, HOME: {"bind": "/home/agent", "mode": "rw"},
     }
-    assert set(kw["tmpfs"]) == {"/tmp", "/rec"}  # the home is the volume, not a tmpfs that goes with the container
+    assert set(kw["tmpfs"]) == {"/tmp", "/rec", *dr.LOGIN_TMPFS}  # the home is the volume, not a tmpfs that goes with the container
     assert (["chown", "1000:1000", "/home/agent/team"], "0") in c.execs
 
 

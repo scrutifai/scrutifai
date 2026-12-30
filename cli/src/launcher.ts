@@ -25,11 +25,11 @@ import { ensurePinnedTools } from './agents/tools.ts';
 import { isModelId, isTeamId } from './agents/validate.ts';
 import { sameStart, SELF_STARTED, startTimes } from './procs.ts';
 import { detectHarnesses, HARNESSES, memberKey, modelsOf, spawnAgent, writePlanFiles, type Found, type LaunchPlan, type MemberSetup, type Model } from './harnesses/index.ts';
-import { buildPrompt, DEEP_LEAD, groupLeadsNote, leadOf, startingNote } from './prompts.ts';
+import { buildPrompt, DEEP_LEAD, groupLeadsNote, leadOf, noTaskYet, startingNote } from './prompts.ts';
 import { againPlan, CONTINUE_NOTE, CONTINUE_RESUME, saveMember, type AgentsAgain } from './continue.ts';
 import {
   backoffMs, classifyExit, CrashCounter, DEFAULT_POLICY, lastError, logToRead, probeUrl, probeUrlOf, RESTART_NOTE, RESUME_PROMPT,
-  resumeArgs, sessionIdOf, wait, type ExitVerdict, type ReconnectPolicy,
+  resumeArgs, sessionIdOf, wait, WAKE_NOTE, WAKE_PROMPT, type ExitVerdict, type ReconnectPolicy,
 } from './reconnect.ts';
 
 const ENDED = new Set(['failed', 'done', 'rating_pending', 'stopped', 'cancelled']);
@@ -39,6 +39,8 @@ export const THINKING_REPORT_MS = 20_000;
 interface Member {
   label: string; role: string; run_id: string; status: string;
   model?: string | null; task?: string | null; agent?: { state: string; detail: string | null } | null;
+  /** When its oldest message was sent that its agent has not had. Absent from an older server. */
+  unread_since?: string | null;
 }
 interface Feed {
   id: string; name: string; stopped_at: string | null; watch_url?: string; url?: string; task?: string | null;
@@ -152,6 +154,10 @@ interface Trouble { since: number; relaunches: number; crashes: CrashCounter }
 interface AgentEntry {
   child: ChildProcess; pid: number; exited: number | null; reported: boolean; log: string; logSize: number; lastBeat: number;
   spec?: AgentSpec; startedAt: number; recovering: boolean; trouble?: Trouble;
+  /** It ended by itself with no error (it stopped waiting for messages): a new message starts it again. */
+  ended?: boolean;
+  /** It was started for a message: `since` names the message, `tries` counts the starts for it. */
+  woken?: { since: string; tries: number };
 }
 
 /** An answer from ScrutifAI's API that is a real 401 or 404 (JSON from the API, not a captive portal's page). */
@@ -354,8 +360,8 @@ class Launcher {
     const prompt = buildPrompt(role, {
       LABEL: m.label, RUN_ID: m.run_id, TEAM_NAME: feed.name, TEAM_ID: feed.id,
       TEAM_LIST: feed.members.map((x) => `- ${x.label} (${x.role}), run ${x.run_id}`).join('\n'),
-      TEAM_URL: watchUrl, WORKERS: workers.length ? workers.join(', ') : 'none yet: propose them with propose_workers',
-      BRIEF: brief, TASK: m.task ?? brief, MODELS: modelList(this.models),
+      TEAM_URL: watchUrl, WORKERS: workers.length ? workers.join(', ') : 'none',
+      BRIEF: brief, TASK: m.task ?? (role === 'worker' ? noTaskYet(brief) : brief), MODELS: modelList(this.models),
       CHANNEL: group ? `#${group}` : '#team', LEADER: group ?? 'Lead',
       DEEP: deep ? DEEP_LEAD : '', GROUPS: deep && role === 'sublead' ? groupLeadsNote(m.label) : '',
       STARTING: startingNote(feed.setup, feed.layout_text),
@@ -425,7 +431,8 @@ class Launcher {
     }
   }
 
-  /** Agents that ended while the team still runs: say so once (A4: an agent should never end on its own). */
+  /** Agents that ended while the team still runs: say so once (A4: an agent should never end on its own). One that
+   *  ended with no error is started again when a message comes for it (`wakeEnded`). */
   async checkExits(teamId: string): Promise<void> {
     let changed = false;
     for (const [label, a] of this.agents) {
@@ -446,10 +453,56 @@ class Launcher {
         this.ctx.out(`Its log: ${logToRead(a.log, err)}`);
         await this.report(teamId, label, 'failed', `the ${stopped}`.slice(0, 500));
       } else {
+        a.ended = true;
         this.ctx.out(`${label}'s agent ended.`);
       }
     }
     if (changed) this.savePids();
+  }
+
+  /** Agents that ended by themselves and have a message they never had: start them again, with their history. Models
+   *  stop calling wait_for_message after a few empty waits, whatever their prompt says (2026-12-30), and what a
+   *  teammate or the owner writes later would never be read. Only while the member's computer runs and the owner does
+   *  not have it (a password pause: its calls are refused). An agent that ends each time without reading the message
+   *  is started crashLimit times for it, ever slower, then reported `failed`. */
+  async wakeEnded(feed: Feed): Promise<void> {
+    if (this.stopAsked()) return; // the agents were ended on purpose
+    for (const m of feed.members) {
+      const a = this.agents.get(m.label);
+      if (!a?.ended || !a.spec || !m.unread_since || m.status !== 'running') continue;
+      const tries = a.woken?.since === m.unread_since ? a.woken.tries : 0;
+      let why = '';
+      if (tries >= this.policy.crashLimit) {
+        why = `it ended ${tries} times without reading its new messages`;
+      } else {
+        if (tries && Date.now() - a.startedAt < backoffMs(tries - 1, this.policy)) continue;
+        try {
+          const session = this.relaunch(a.spec, 'wake', WAKE_PROMPT, WAKE_NOTE);
+          this.agents.get(m.label)!.woken = { since: m.unread_since, tries: tries + 1 };
+          this.ctx.out(`A message came for ${m.label}: its agent ${session ? `resumed (session ${session})` : 'started again with its prompt (no session to resume)'}.`);
+          await this.report(feed.id, m.label, 'started', null);
+          continue;
+        } catch (e) {
+          why = `it could not start again: ${(e as Error).message}`;
+        }
+      }
+      a.ended = false; // said once, and not tried again
+      this.ctx.out(`${m.label}'s agent stopped: ${why}.`);
+      this.ctx.out(`Its log: ${logToRead(a.log, a.spec.err)}`);
+      await this.report(feed.id, m.label, 'failed', `the agent stopped: ${why}`.slice(0, 500));
+    }
+  }
+
+  /** Start a member's agent again: with its session and `prompt`, or, with no session to resume, its whole prompt and
+   *  `note`. Returns the session, or null. Throws when it cannot start. */
+  private relaunch(spec: AgentSpec, kind: 'reconnect' | 'wake', prompt: string, note: string, trouble?: Trouble): string | null {
+    const session = sessionIdOf(spec.log);
+    const resumed = session ? resumeArgs(spec.harness, spec.plan.args, session) : null;
+    const name = kind === 'wake' ? 'wake' : resumed ? 'resume' : 'restart';
+    const promptFile = join(this.dirs.priv, `${name}-${memberKey(spec.member.label)}.md`);
+    writeFileSync(promptFile, resumed ? prompt : spec.prompt + note, 'utf8');
+    this.spawn(spec, resumed ?? spec.plan.args, promptFile, trouble);
+    return resumed ? session : null;
   }
 
   /** Start (or start again) an agent process and follow it. Throws when it cannot start. */
@@ -518,17 +571,13 @@ class Launcher {
       if (trouble.relaunches > 0) await wait(backoffMs(trouble.relaunches - 1, p), signal); // a relaunch loop slows down
       if (signal.aborted || this.stopAsked()) return;
       trouble.relaunches++;
-      const key = memberKey(label);
-      const session = sessionIdOf(spec.log);
-      const resumed = session ? resumeArgs(spec.harness, spec.plan.args, session) : null;
-      const promptFile = join(this.dirs.priv, `${resumed ? 'resume' : 'restart'}-${key}.md`);
-      writeFileSync(promptFile, resumed ? RESUME_PROMPT : spec.prompt + RESTART_NOTE, 'utf8');
+      let session: string | null;
       try {
-        this.spawn(spec, resumed ?? spec.plan.args, promptFile, trouble);
+        session = this.relaunch(spec, 'reconnect', RESUME_PROMPT, RESTART_NOTE, trouble);
       } catch (e) {
         return await giveUp(`it could not start again: ${(e as Error).message}`);
       }
-      this.ctx.out(`${label}'s agent ${resumed ? `resumed (session ${session})` : 'restarted with its prompt (no session to resume)'}.`);
+      this.ctx.out(`${label}'s agent ${session ? `resumed (session ${session})` : 'restarted with its prompt (no session to resume)'}.`);
       await this.report(teamId, label, 'started', null);
     } catch (e) {
       this.ctx.out(`(reconnecting ${label}'s agent failed: ${(e as Error).message})`);
@@ -697,6 +746,7 @@ export async function runTeam(ctx: Ctx, opts: TeamOpts): Promise<number> {
       gone = 0;
       if (feed.stopped_at || (feed.members.length && feed.members.every((m) => ENDED.has(m.status)))) break;
       await launcher.heartbeat(teamId);
+      await launcher.wakeEnded(feed);
       for (const m of feed.members) {
         if (launcher.handled.has(m.label) || m.status !== 'running') continue;
         // The Lead is started once, above, or is the caller. `--attach` with `--model` also starts a Lead whose agent is gone.

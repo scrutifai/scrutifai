@@ -12,6 +12,7 @@ export interface ScreenProps {
   runId: string
   active: boolean
   interactive: boolean
+  path?: 'live' | 'login/live' // login/live: the owner's private login window
 }
 
 export interface TeamSource {
@@ -25,6 +26,7 @@ export interface TeamSource {
   accept(proposalId: string, gpu?: Record<string, boolean>): Promise<void> // gpu: the owner's GPU switches by label
   stop(): Promise<void>
   stillHere(): Promise<void> // the answer to "Are you still there?" (POST /teams/{id}/still-here)
+  setAway(away: boolean): Promise<void> // Stepping away and I'm back (PUT /teams/{id}/away)
   // The Set-up panel (PUT /teams/{id}/setup): the shape, GPU, models and auto start. started: labels it started now.
   saveSetup(body: SetupBody): Promise<{ started: string[] }>
   // Paths already in the owner's Files, put into a live member's computer (POST /runs/{id}/files, 20 at a time).
@@ -32,6 +34,10 @@ export interface TeamSource {
   saveNow(): Promise<SaveNowResult> // Save files now (POST /teams/{id}/save-now)
   // A member's job title, by its label; null takes it away (PATCH /teams/{id}/members/{label}).
   setJob(label: string, job: string | null): Promise<void>
+  pausePassword(m: TeamMember): Promise<void> // stops the agent and the recording (POST /runs/{id}/password-pause)
+  passwordEntered(m: TeamMember): Promise<void> // gives the computer back (POST /runs/{id}/hand-back)
+  // The private login window (POST /runs/{id}/login, login/done, login/cancel). url: only with open.
+  login(m: TeamMember, press: 'open' | 'done' | 'cancel', url?: string): Promise<void>
   Screen?: ComponentType<ScreenProps> // replaces the live view (the dev fixture has no computers)
 }
 
@@ -61,6 +67,9 @@ export function realSource(id: string): TeamSource {
     async stillHere() {
       await api('POST', `/teams/${id}/still-here`)
     },
+    async setAway(away) {
+      await api('PUT', `/teams/${id}/away`, { away })
+    },
     saveSetup: (body) => api<{ started: string[] }>('PUT', `/teams/${id}/setup`, body),
     async addFiles(target, paths) {
       for (const group of batches(paths, ADD_BATCH)) await api('POST', `/runs/${target.run_id}/files`, { paths: group })
@@ -68,6 +77,16 @@ export function realSource(id: string): TeamSource {
     saveNow: () => api<SaveNowResult>('POST', `/teams/${id}/save-now`),
     async setJob(label, job) {
       await api('PATCH', `/teams/${id}/members/${encodeURIComponent(label)}`, { job })
+    },
+    async pausePassword(m) {
+      await api('POST', `/runs/${m.run_id}/password-pause`)
+    },
+    async passwordEntered(m) {
+      await api('POST', `/runs/${m.run_id}/hand-back`, {})
+    },
+    async login(m, press, url) {
+      if (press === 'open') await api('POST', `/runs/${m.run_id}/login`, { url })
+      else await api('POST', `/runs/${m.run_id}/login/${press}`)
     },
   }
 }

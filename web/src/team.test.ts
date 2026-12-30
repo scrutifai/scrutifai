@@ -307,7 +307,7 @@ test('the team page styles live in team.css, none are left in index.css', () => 
 const TEAM_FILES = [
   './pages/TeamView.tsx', './components/team/ChatPanel.tsx', './components/team/FilesPanel.tsx', './components/team/ProposalCard.tsx',
   './components/team/ScreenCard.tsx', './components/team/AllFiles.tsx', './components/team/Results.tsx', './components/team/VoiceMode.tsx',
-  './components/team/Recordings.tsx',
+  './components/team/Recordings.tsx', './components/team/PasswordPause.tsx', './components/team/LoginWindow.tsx',
 ]
 
 test('every string the team page passes to t() is in TEAM_STRINGS, so the locale test covers it', () => {
@@ -460,5 +460,5 @@ test('in a narrow window the team page keeps its pages, in a menu', () => {
   assert.equal(nav.split('{links}').length - 1, 2)
   // hidden by itself, and shown exactly where the row is hidden
   assert.match(css, /\n\.team-nav-menu \{ display: none;/)
-  assert.match(css, /@media \(max-width: 1100px\) \{\n  \.team-nav \{ display: none; \}\n  \.team-nav-menu \{ display: block; \}\n\}/)
+  assert.match(css, /@media \(max-width: 1500px\) \{\n  \.team-nav \{ display: none; \}\n  \.team-nav-menu \{ display: block; \}\n\}/)
 })

@@ -17,7 +17,8 @@ export interface ReconnectPolicy {
   maxMs: number;
   /** Give up (report failed) after this long without a stable agent. */
   offlineGiveUpMs: number;
-  /** Give up after this many relaunches within crashWindowMs that had no network problem behind them. */
+  /** Give up after this many relaunches within crashWindowMs that had no network problem behind them. Also the starts
+   *  for one message an agent gets when it ends each time without reading it (launcher.ts `wakeEnded`). */
   crashLimit: number;
   crashWindowMs: number;
   /** A relaunched agent that stays up this long ends the trouble: the next drop starts afresh. */
@@ -212,6 +213,17 @@ export const RESTART_NOTE =
   '\n\nNOTE: you were restarted after your internet connection dropped, and your earlier history could not be resumed. ' +
   'Before anything else, read the team chat (read_messages) and your notes and files in your working folder to see what ' +
   'you already did. Do not redo work that is done.\n';
+
+/** An agent that ended by itself, and a message that came for it later. */
+export const WAKE_PROMPT =
+  'Your agent process had ended, and there are new messages for you. You were started again with your history, and your ' +
+  'computer kept running. Read them (read_messages) first and do what they ask. Do not redo work you already did. When you ' +
+  'have nothing left to do, call wait_for_message again and again.\n';
+
+export const WAKE_NOTE =
+  '\n\nNOTE: your agent process had ended, and there are new messages for you. Your earlier history could not be resumed, but ' +
+  'your computer kept running. You are not at the beginning of the work. Before anything else, read your new messages and the ' +
+  'team chat (read_messages) and look at the files in your working folder to see what you already did. Do not redo work that is done.\n';
 
 /** Wait `ms`, or less when `signal` aborts. */
 export function wait(ms: number, signal?: AbortSignal): Promise<void> {

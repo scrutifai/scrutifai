@@ -127,6 +127,9 @@ test('opencode with an API key: its own config file, the key and the token only 
     assert.deepEqual(cfg.mcp, { 'scrutifai-team': { type: 'remote', url: 'http://127.0.0.1:8000/mcp', enabled: true,
       headers: { Authorization: '{env:SCRUTIFAI_AUTH}', 'X-ScrutifAI-Member': 'run-1' } } });
     assert.equal(cfg.tools, undefined); // a `tools` key breaks the permission object on opencode 1.19.5
+    // our own few lines in place of opencode's system text about coding, and nothing in them for opencode to fill in
+    assert.match(cfg.agent.build.prompt, /when the person asks a question, answer it before you do anything else/);
+    assert.doesNotMatch(cfg.agent.build.prompt, /[{}]/);
     assert.equal(p.probeUrl, 'https://openrouter.ai');
   } finally { ctx.cleanup(); }
 });

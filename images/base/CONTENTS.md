@@ -76,9 +76,11 @@ From this repository, under its licence:
 | `/opt/desk/smoke.sh` | `images/base/smoke.sh` | The image's own test |
 | `/usr/local/lib/python3.13/dist-packages/desk_lo.py` | `images/linux-desktop-v1/desk_lo.py` | Python scripts drive the open LibreOffice window |
 | `/usr/local/bin/soffice`, `/usr/local/bin/libreoffice` | written by the Dockerfile | Start LibreOffice so those scripts can reach it |
+| `/usr/local/bin/gantt` | `images/linux-desktop-v1/gantt.py` | The project board of a job: a Calc workbook with a Gantt chart that stays open, kept by commands, and the record of the job as an Excel file |
 | `/opt/desk/home-skel/` | `images/linux-desktop-v1/look`, `app-settings`, `guard.js` | The home folder a computer starts with: the desktop look, LibreOffice's settings, an empty certificate database for Chromium |
 | `/usr/share/themes/ScrutifAI-Light`, `/usr/share/backgrounds/scrutifai` | `images/linux-desktop-v1/look` | The window theme, the wallpaper and the menu icon |
 | `/knowledge/libreoffice/` | `images/linux-desktop-v1/knowledge/libreoffice` | Notes for the agent on LibreOffice |
+| `/knowledge/gantt/` | `images/linux-desktop-v1/knowledge/gantt` | Notes for the agent on the project board |
 | `/etc/scrutifai/base.json` | `images/base/base.json` | The image's version and its list of programs |
 
 Two users: `agent` (uid 1000), who a computer runs as, and `recorder` (uid 1001), who records the screen.

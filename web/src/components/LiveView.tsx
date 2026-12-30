@@ -12,6 +12,7 @@ const GIVE_UP_AFTER = 120000
 
 export default function LiveView({
   runId,
+  path = 'live',
   active,
   interactive,
   notice,
@@ -21,6 +22,7 @@ export default function LiveView({
   onRfb,
 }: {
   runId: string
+  path?: 'live' | 'login/live' // the agent's desktop, or the owner's private login window
   active: boolean
   interactive: boolean
   notice?: string
@@ -72,7 +74,7 @@ export default function LiveView({
     }
 
     const connect = () => {
-      wsUrl(`/runs/${runId}/live`).then(
+      wsUrl(`/runs/${runId}/${path}`).then(
         (url) => {
           if (cancelled || !box.current) return
           // Drop any canvas left behind by the previous connection.
@@ -113,7 +115,7 @@ export default function LiveView({
         /* already closed */
       }
     }
-  }, [runId, active, cycle])
+  }, [runId, path, active, cycle])
 
   useEffect(() => {
     if (rfb.current) rfb.current.viewOnly = !interactive

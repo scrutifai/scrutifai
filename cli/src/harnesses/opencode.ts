@@ -152,6 +152,12 @@ export function memberPermission(outDir: string, platform: NodeJS.Platform = pro
 /** The provider with this id, or undefined (never something inherited, like "constructor"). */
 export const providerOf = (id: string): Provider | undefined => (Object.hasOwn(PROVIDERS, id) ? PROVIDERS[id] : undefined);
 
+/** What a member reads in place of opencode's own system text, which is about writing code in a terminal (style, tests,
+ *  git, answers under four lines): a member may be asked for anything, and its team prompt says how to work. Checked on
+ *  1.19.5 with a local stand-in for the model (2026-12-29): with `agent.build.prompt` set, opencode's own text is gone
+ *  and the MCP server's instructions are still sent. */
+export const OPENCODE_SYSTEM = `You are an AI agent that works for a person on a computer of your own. The work can be anything: research, writing, spreadsheets, design, engineering or code. Do not assume that a request is about software. Do what was asked, no more: when the person asks a question, answer it before you do anything else. Check your work before you call it done, and say plainly what you did not check.`;
+
 const KEY_ENV = 'SCRUTIFAI_LLM_KEY';
 const AUTH_ENV = 'SCRUTIFAI_AUTH';
 
@@ -232,6 +238,7 @@ export const opencode: Harness = {
       small_model: model,
       enabled_providers: [provider],
       permission,
+      agent: { build: { prompt: OPENCODE_SYSTEM } },
       provider: { [provider]: providerConfig(parts.provider, def, entry, parts.model) },
       mcp: { [TEAM_SERVER]: { type: 'remote', url: m.mcpUrl, enabled: true,
         headers: { Authorization: `{env:${AUTH_ENV}}`, [MEMBER_HEADER]: m.runId } } },

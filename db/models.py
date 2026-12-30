@@ -269,6 +269,8 @@ class Team(Base):
     # 0059: the GitHub repositories plugged into the team's computers, ["owner/name", ...] (api/github.py). Each
     # computer has them in /home/agent/repos/<name>.
     repos: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    # 0061: when the owner pressed Stepping away, until I'm back (api/teams.py `set_away`): nobody waits for an answer.
+    away_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class TeamMessage(Base):

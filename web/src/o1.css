@@ -141,6 +141,13 @@ pre { font-family: var(--mono); }
   .o1-nav .wordmark { display: none; }
   .o1-nav-links a { padding: 8px 10px; }
 }
+@media (max-width: 480px) {
+  /* A phone: the logo goes home, and links that still do not fit scroll inside the menu, not the page. */
+  .o1-nav-links { min-width: 0; gap: 0; overflow-x: auto; scrollbar-width: none; }
+  .o1-nav-links a { flex: none; padding: 8px 6px; }
+  .o1-nav-links a[href='/'] { display: none; }
+  .o1-nav .brand, .o1-nav-end { flex: none; }
+}
 
 /* 4. O1 parts: buttons, boxes, chips, meters (Home and Plan) */
 .o1-btn {
@@ -403,9 +410,16 @@ div.panel { background: #fff; border: 1px solid var(--o1-line); box-shadow: var(
 .team-nav-menu > nav { position: absolute; top: 42px; inset-inline-start: 0; z-index: 40; display: flex; flex-direction: column; min-width: 190px; padding: 6px; border: 1px solid var(--o1-line); border-radius: 10px; background: #fff; box-shadow: var(--o1-sh-md); }
 .team-nav-menu > nav a { padding: 8px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--o1-ink-2); white-space: nowrap; }
 .team-nav-menu > nav a:hover { color: var(--o1-ink); background: var(--o1-bg-soft); text-decoration: none; }
-@media (max-width: 1100px) {
+/* the team's own buttons need the room before the site's links do: the links move into the menu */
+@media (max-width: 1500px) {
   .team-nav { display: none; }
   .team-nav-menu { display: block; }
+}
+/* a phone: the bar takes as many rows as its buttons need, so none is off the screen */
+@media (max-width: 760px) {
+  .team-page:not(.team-loading) { grid-template-rows: auto minmax(0, 1fr); }
+  .team-bar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+  .team-bar-fill, .team-bar-sep { display: none; }
 }
 .team-bar-sep { height: 24px; background: var(--o1-line); }
 .team-name { font-size: 16px; font-weight: 600; }
@@ -507,3 +521,6 @@ button.team-pin:hover:not(:disabled) { color: var(--o1-ink); }
 .team-gpu-switch i::after { background: #fff; box-shadow: var(--o1-sh-sm); }
 .team-gpu-switch i { background: var(--o1-line-strong); border-color: var(--o1-line-strong); }
 .team-gpu-note { color: #8a5a12; }
+.team-page .team-away.is-on { background: var(--o1-lead-soft); border-color: var(--o1-lead-line); color: #8a5a12; }
+.team-page .team-away.is-on:hover:not(:disabled) { background: #fdecc8; border-color: var(--o1-lead-line); }
+.team-away-note { background: var(--o1-lead-soft); border-bottom-color: #f5dfae; color: #8a5a12; }

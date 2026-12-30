@@ -14,6 +14,7 @@ the /tmp and /home/agent tmpfs mounts lose `noexec`. Unset, computers run under 
 SCRUTIFAI_RUN_NOEXEC alone says whether those mounts are noexec (`run_noexec`).
 """
 
+import asyncio
 import base64
 import logging
 import math
@@ -62,6 +63,14 @@ STALE_LOCKS = (
     "rm -f /home/agent/.config/chromium/Singleton* /home/agent/.config/google-chrome/Singleton* "
     "/home/agent/.mozilla/firefox/*/lock /home/agent/.mozilla/firefox/*/.parentlock 2>/dev/null; true"
 )
+# The private login window (images/linux-desktop-v1/login.py) runs as uid 1002. /login holds its browser's profile, so
+# no other user may enter it. /downloads is what the agent may read of it. The X socket folder belongs to root: the
+# agent made it before, and could put a screen of its own in place of the private one.
+LOGIN_TMPFS = {
+    "/login": "rw,noexec,size=1g,uid=1002,gid=1002,mode=0700",
+    "/downloads": "rw,noexec,size=1g,uid=1002,gid=1002,mode=0755",
+    "/tmp/.X11-unix": "rw,noexec,size=1m,mode=1777",
+}
 PREVIEW_DIR = "/tmp/preview/out"  # host_agent/preview/preview.py writes here
 REC_SIZE = "2g"  # the size of /rec, the screen recording's own tmpfs. Like every tmpfs it counts as the computer's memory
 READY_FILE = "/tmp/desktop-ready"
@@ -84,6 +93,19 @@ def run_noexec(env) -> bool:
 
 
 EMPTY_MD5 = "d41d8cd98f00b204e9800998ecf8427e"  # md5 of no bytes
+
+
+async def unframe(reader) -> bytes:
+    """The next piece of a command's stdout from an exec's connection (`exec_socket`), or b"" at its end. Docker sends
+    frames: the stream's number (2 is stderr, skipped here), three zero bytes, the length in four bytes, the data."""
+    while True:
+        try:
+            head = await reader.readexactly(8)
+            data = await reader.readexactly(int.from_bytes(head[4:], "big"))
+        except (asyncio.IncompleteReadError, ConnectionError):
+            return b""
+        if head[0] == 1 and data:
+            return data
 
 
 def container_name(run_id: str) -> str:
@@ -183,7 +205,7 @@ class DockerRunner:
             # mode=0711: without it Docker gives the tmpfs the image's 0700, and root (no DAC_OVERRIDE under cap_drop
             # ALL) cannot reach TEAM_DIR for the chown in create(). 0711 lets root pass without listing the home.
             tmpfs={"/tmp": f"rw,{work},size=2g", "/home/agent": f"rw,{work},size=8g,uid=1000,mode=0711",
-                   "/rec": f"rw,noexec,size={self.rec_size},uid=1001,mode=0700"},
+                   "/rec": f"rw,noexec,size={self.rec_size},uid=1001,mode=0700", **LOGIN_TMPFS},
             security_opt=["no-new-privileges"],
             cap_drop=["ALL"],
             cap_add=CAP_ADD,
@@ -589,6 +611,21 @@ class DockerRunner:
         finally:
             if result != CopyResult.OK:
                 dest.unlink(missing_ok=True)
+
+    def exec_socket(self, c: Container, cmd: list[str], user: str) -> socket.socket:
+        """Start `cmd` and return the socket to it: what is written is its stdin, and what is read are Docker's frames
+        of its output (`unframe`). Closing the socket ends its stdin. Linux only (the host agent's own container)."""
+        api = self.client.api
+        exec_id = api.exec_create(c.id, cmd, stdin=True, stdout=True, stderr=True, user=user, workdir="/")["Id"]
+        conn = api.exec_start(exec_id, socket=True)
+        sock = getattr(conn, "_sock", conn)
+        if not isinstance(sock, socket.socket):
+            conn.close()
+            raise RuntimeError("Docker gave no socket for the exec")
+        own = socket.socket(fileno=os.dup(sock.fileno()))  # `conn` closes its own when it is collected
+        conn.close()
+        sock.close()
+        return own
 
     def exec_stdin(self, c: Container, cmd: list[str], chunks: Iterable[bytes]) -> int:
         """Run `cmd` with the chunks as its stdin, close stdin, and return its exit code. A Docker error, or an

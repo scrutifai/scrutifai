@@ -474,6 +474,30 @@ async def take_team_messages(db: AsyncSession, run_id: uuid.UUID) -> list[dict]:
     return out
 
 
+async def unread_since(db: AsyncSession, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, datetime]:
+    """When the oldest message was sent that a run's agent has not had, for the runs that have one: a teammate's
+    (`take_team_messages`) or the owner's, the notes sent with it included (api/routes/mcp.py `take_owner_messages`).
+    The launcher starts an agent that ended by itself again when there is one."""
+    if not run_ids:
+        return {}
+    out: dict[uuid.UUID, datetime] = {}
+    for query in (
+        select(TeamReceipt.run_id, func.min(TeamMessage.created_at))
+        .join(TeamMessage, TeamMessage.id == TeamReceipt.message_id)
+        .where(TeamReceipt.run_id.in_(run_ids), TeamReceipt.delivered_at.is_(None))
+        .group_by(TeamReceipt.run_id),
+        select(RunEvent.run_id, func.min(RunEvent.ts))
+        .where(
+            RunEvent.run_id.in_(run_ids), RunEvent.kind == "user_message",
+            RunEvent.payload["delivered_at"].astext.is_(None),
+        )
+        .group_by(RunEvent.run_id),
+    ):
+        for rid, ts in await db.execute(query):
+            out[rid] = min(ts, out.get(rid, ts))
+    return out
+
+
 def team_text(messages: list[dict], me_label: str | None) -> str:
     lines = [TEAM_HEAD]
     for m in messages:
@@ -643,6 +667,74 @@ async def still_here(db: AsyncSession, team: Team) -> dict:
             run.last_activity_at = now
     await db.commit()
     return {"ok": True}
+
+
+# -- stepping away (docs/superpowers/specs/2026-12-29-stepping-away-design.md) ----------------------
+
+AWAY_LINE = (
+    "You are stepping away. The Lead asks its questions now, and the team carries on even when you do not answer."
+)
+BACK_LINE = "You are back. The Lead tells you what it decided without you."
+AWAY_LEAD = (
+    "I am about to step away from the computer. Do this now, before anything else: go through all the work that is "
+    "left, and ask me everything you need or may need later (choices, files, sign-ins, approvals) in one ask_user "
+    "message. Number the questions, and after each one write what you will do if I do not answer. If you have no "
+    "questions, say so with send_message. Then carry on with the work at once. Do not wait for my answers: I may "
+    "already have left. An answer that comes later reaches you in a tool result: follow it then. When a new question "
+    "comes up while I am away, ask it the same way, take the most sensible choice yourself and carry on. Keep a list "
+    "of the choices you made for me and put it in your final summary. Only what cannot be undone or what only I may "
+    "do (paying, publishing, sending something to other people, signing in) stays for me: prepare it, leave it, and "
+    "do the rest. If your teammates send you questions for me, pass them on with ask_user."
+)
+AWAY_MEMBER = (
+    "I am about to step away from the computer. If you have, or expect to have, a question that only I can answer, "
+    "send it now with team_send to {boss}, who asks me. Then carry on at once and do not wait for the answer: take the "
+    "most sensible choice yourself and tell {boss} what you chose. Only what cannot be undone or what only I may do "
+    "(paying, publishing, sending something to other people, signing in) stays for me: prepare it, leave it, and do "
+    "the rest."
+)
+BACK_LEAD = (
+    "The owner is back at the computer. Send them a short message with send_message: what was done, the choices you "
+    "made for them, and the questions that are still open. From now on you may wait for their answers again."
+)
+BACK_MEMBER = "The owner is back at the computer. Carry on with your work: {boss} tells them what was decided."
+
+
+async def set_away(db: AsyncSession, team: Team, away: bool) -> dict:
+    """The owner's Stepping away and I'm back. Away: the Lead is told to ask everything now and nobody waits for an
+    answer; the agents' tools say the same while it lasts (api/routes/mcp.py `ask_user`, `wait_for_message`). A
+    proposal still needs the owner's press or their set-up: this never starts a computer. An answer in the chat does
+    not end it, since the owner may answer and then leave. Pressing it again changes and says nothing. 409 when the
+    team has stopped or none of its computers runs. Returns {"away_at"}."""
+    team = await db.get(Team, team.id, with_for_update=True, populate_existing=True)
+    if (team.away_at is not None) == away and team.stopped_at is None:
+        out = {"away_at": _iso(team.away_at)}
+        await db.rollback()
+        return out
+    running = [r for r in await members(db, team.id) if r.status in CHAT_STATUSES]
+    if team.stopped_at is not None or not running:
+        await db.rollback()
+        raise HTTPException(409, "no computer of this team is running")
+    now = datetime.now(timezone.utc)
+    team.away_at = now if away else None
+    out = {"away_at": _iso(team.away_at)}
+    line = AWAY_LINE if away else BACK_LINE
+    add_system_line(db, team.id, line)
+    notes = []
+    for r in running:
+        boss = lead_of(r.team_label)
+        if boss is None:
+            text = AWAY_LEAD if away else BACK_LEAD
+        else:
+            text = (AWAY_MEMBER if away else BACK_MEMBER).format(boss=boss)
+        notes.append((r.id, text))
+    await db.commit()
+    for run_id, text in notes:
+        run = await db.get(Run, run_id, with_for_update=True, populate_existing=True)
+        run.last_activity_at = now  # the owner was here: the idle clock starts again
+        # `line`: what the owner reads in that member's chat, in place of the words meant for the agent. Commits.
+        await record_event(db, run, "user_message", {"text": text, "line": line, "system": True})
+    return out
 
 
 # -- GPU (docs/superpowers/specs/2026-12-19-team-gpu-and-layouts-design.md G1-G6) -------------------
@@ -877,6 +969,7 @@ async def stop_team(db: AsyncSession, hub, user_id: uuid.UUID, team_id: uuid.UUI
     team = await db.get(Team, team_id, populate_existing=True)
     if team.stopped_at is None:
         team.stopped_at = datetime.now(timezone.utc)
+    team.away_at = None
     await db.commit()
     await drop_copies(db, [r.id for r in runs])  # the stop saves the outputs: the Save now copies are not read again
     return {"id": str(team_id), "stopped_at": team.stopped_at.isoformat()}
@@ -1018,6 +1111,7 @@ async def propose_workers(db: AsyncSession, team_id: uuid.UUID, workers, note=No
         .where(TeamProposal.team_id == team_id, TeamProposal.status == "pending", TeamProposal.proposer == proposer)
         .values(status="replaced", decided_at=now)
     )
+    away = team.away_at is not None
     pid = uuid.uuid4()
     db.add(TeamProposal(
         id=pid, team_id=team_id, status="pending", note=note, proposer=proposer,
@@ -1031,6 +1125,12 @@ async def propose_workers(db: AsyncSession, team_id: uuid.UUID, workers, note=No
         "start; each worker's task is pinned then. To change the proposal, call propose_workers again: it replaces "
         "this one. Carry on with your own part meanwhile."
     )
+    if away:
+        message = (
+            f"Proposed {_what(cleaned, proposer)} ({', '.join(names)}). The owner is away, so do not wait for them to "
+            "press Start workers: do the work yourself, one part after the other. If they start the workers later, you "
+            "get a message, and you hand over the parts that are not done yet."
+        )
     if not launcher:
         message += (
             " Workers' agents run on the owner's computer through the ScrutifAI launcher. If it is not running, tell "
@@ -1414,7 +1514,8 @@ async def feed(db: AsyncSession, team: Team) -> dict:
                 continue
             items.append(
                 (ev.ts, f"e{ev.id:012d}", {
-                    "id": f"e{ev.id}", "ts": _iso(ev.ts), "from": frm, "to": to, "text": str(p.get("text", "")),
+                    "id": f"e{ev.id}", "ts": _iso(ev.ts), "from": frm, "to": to,
+                    "text": str(p.get("line") or p.get("text", "")),
                     "files": [], "mentions": [], "question": bool(p.get("question")), "system": bool(p.get("system")),
                 })
             )
@@ -1438,6 +1539,9 @@ async def feed(db: AsyncSession, team: Team) -> dict:
             d["fit"] = {"ok": fit.ok, "why": fit.why}  # why auto start left it for the owner
         proposals.append(d)
     main = next((p for p in proposals if p["proposer"] == LEAD), None)
+    passwords = await runs_api.password_steps(db, runs)
+    logins = await runs_api.login_windows(db, runs)
+    unread = await unread_since(db, [r.id for r in runs if r.status in live])
     return {
         "id": str(team.id),
         "name": team.name,
@@ -1450,6 +1554,7 @@ async def feed(db: AsyncSession, team: Team) -> dict:
         "models": models,
         "proposal": main,  # the main Lead's latest (a flat team's only one)
         "proposals": proposals,  # each Lead's latest: the main Lead's, then each sub-Lead's (L5)
+        "login_window": settings.login_window,  # whether the page has "Log in to a website"
         "layout": team_autostart.shape(team.layout),
         "layout_text": layout_text(team.layout) or None,
         # Open edition only: how big a team may be on this PC, for the Set-up panel (`limits`). Absent when hosted.
@@ -1459,6 +1564,8 @@ async def feed(db: AsyncSession, team: Team) -> dict:
         "gpu": await gpu_status(db, team.id),
         # {"minutes", "left"} once nothing happened for idle_warn_minutes: the page asks "Are you still there?". Else None.
         "idle": idle_out(runs) if team.stopped_at is None else None,
+        # When the owner pressed Stepping away, until they press I'm back (`set_away`). Else None.
+        "away_at": _iso(team.away_at) if team.stopped_at is None else None,
         "members": [
             {
                 "label": r.team_label, "role": r.team_role, "run_id": str(r.id), "status": r.status,
@@ -1468,7 +1575,12 @@ async def feed(db: AsyncSession, team: Team) -> dict:
                 "saving": team.stopped_at is not None and r.status in live,
                 "model": r.team_model, "model_name": model_name(models, r.team_model), "task": r.team_task,
                 "job": r.team_job,  # its job title ("QA tester"), or None
+                # A password pause: "pausing", "ready" (the recording has stopped, the owner may type), or None.
+                "password": passwords.get(r.id),
+                # The private login window: {"state": "ready" | "shared", "site"}, or None.
+                "login": logins.get(r.id),
                 "agent": {"state": r.team_agent_state or "none", "detail": r.team_agent_detail},
+                "unread_since": _iso(unread.get(r.id)),  # its oldest message its agent has not had, or None
                 "gpu": is_gpu(r.config), "group": group_of(r.team_label),
                 # Its latest Save files now: {"state": "saving" | "saved" | "failed", "ts", ...}, or None.
                 "copy": copies.get(r.id),

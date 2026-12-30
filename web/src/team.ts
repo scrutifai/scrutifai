@@ -23,6 +23,8 @@ export interface TeamMember {
   gpu?: boolean // a GPU computer (G5)
   group?: string | null // the sub-Lead whose group it is in (L1)
   copy?: CopyState | null // its latest Save files now (teamFiles.ts)
+  login?: { state: 'ready' | 'shared' | string; site: string } | null // the private login window (loginStep)
+  password?: 'pausing' | 'ready' | string | null // the owner paused the recording to type a password (passwordStep)
   recording?: { bytes: number } | null // its screen recording, once it has stopped (teamRecording.ts)
 }
 
@@ -103,6 +105,8 @@ export interface TeamFeed {
   setup?: TeamSetup | null // auto start and the allowed models
   limits?: TeamLimits | null // your own PC only: how big a team may be here (ScrutifAI's servers send none)
   repos?: string[] // the open edition: the team's GitHub repositories as owner/name (github.ts)
+  login_window?: boolean // whether this server has "Log in to a website" (LoginWindow.tsx). Off when not sent
+  away_at?: string | null // when the owner pressed Stepping away, until I'm back (components/team/Away.tsx)
   idle?: TeamIdle | null // set once nothing happened in the team for the warning time: the page asks (StillThere)
 }
 
@@ -204,6 +208,13 @@ export const TEAM_STRINGS = [
   'Show chat',
   'Stop team',
   'Stop the whole team? Every computer stops and its files are saved.',
+  // stepping away (Away.tsx)
+  'Stepping away',
+  "I'm back",
+  'Press before you leave the computer. The Lead asks its questions now, and the team carries on even when you do not answer.',
+  'The Lead tells you what it decided without you.',
+  'The Lead is asking its questions now. Answer what you can before you go. The team carries on either way.',
+  'Could not tell the team. Try again.',
   'Team stopped',
   'No outputs yet',
   '{name} is working',
@@ -324,6 +335,27 @@ export const TEAM_STRINGS = [
   'Change the job of {name}',
   'A job, such as QA tester',
   'Could not save the job. Try again.',
+  // the password pause (components/team/PasswordPause.tsx)
+  'Pause recording and enter password',
+  'Password entered',
+  'Pausing the recording. Do not type your password yet.',
+  'Recording paused, and the agent is stopped. Enter your password, then press Password entered.',
+  'Could not pause the recording. Do not type a password. Try again.',
+  'Could not start the agent again. The recording is still paused. Try again.',
+  'After that, the agent can use the account you signed in to.',
+  // the private login window (components/team/LoginWindow.tsx)
+  'Log in to a website',
+  'Which website? It opens in a private window that the agent cannot see.',
+  'Opening a private window. Do not type your password yet.',
+  'Private window: {site}',
+  'The agent cannot see this window, and it is not recorded. Sign in, then press Done.',
+  'Could not open a private window. Check the address and try again.',
+  'That did not work. Press Done or Cancel again.',
+  'The agent can now use your account on {site} until the computer stops. The recording shows it from now on.',
+  'Open',
+  'Cancel',
+  'Done',
+  'OK',
   // a stopped computer's screen recording (teamRecording.ts, components/team/Recordings.tsx)
   ...RECORDING_STRINGS,
 ] as const
@@ -543,11 +575,44 @@ export function memberState(m: TeamMember): 'Working' | 'Thinking' | 'Waiting' |
   if (LIVE.includes(m.status)) {
     // The agent's internet dropped and the launcher waits to start it again (ws-l): shown as Reconnecting…
     if (m.agent?.state === 'reconnecting') return 'Reconnecting'
+    if (m.password) return 'Waiting' // stopped for a password: its last call may still count as work
     if (m.activity === 'busy') return 'Working'
     if (m.activity === 'thinking') return 'Thinking'
     return m.activity === 'waiting' ? 'Waiting' : 'Idle'
   }
   return STARTING.includes(m.status) ? 'Starting' : 'Stopped'
+}
+
+// "Pause recording and enter password" on the big computer (components/team/PasswordPause.tsx). `pressed` is the press
+// the feed does not show yet. offer: the button. pausing: the recording may still run. ready: it has stopped, type now.
+// resuming: Password entered was pressed. off: no button (not running, or controlled without a pause).
+export type PasswordStep = 'off' | 'offer' | 'pausing' | 'ready' | 'resuming'
+export type PasswordPress = 'pause' | 'back' | null
+
+export function passwordStep(m: TeamMember, pressed: PasswordPress): PasswordStep {
+  if (m.status === 'running') return pressed === 'pause' ? 'pausing' : 'offer'
+  if (m.status !== 'user_control') return 'off'
+  if (m.password === 'pausing') return 'pausing'
+  if (m.password !== 'ready') return 'off'
+  return pressed === 'back' ? 'resuming' : 'ready'
+}
+
+// "Log in to a website" on the big computer (components/team/LoginWindow.tsx), read the same way. offer: the button.
+// opening: the private window is not there yet, so the screen is still the agent's. ready: the private window is up.
+// closing: Done or Cancel was pressed. off: no button (not running, or the owner paused the recording).
+export type LoginStep = 'off' | 'offer' | 'opening' | 'ready' | 'closing'
+export type LoginPress = 'open' | 'done' | 'cancel' | null
+
+export function loginStep(m: TeamMember, pressed: LoginPress): LoginStep {
+  if (!LIVE.includes(m.status)) return 'off'
+  if (m.login?.state === 'ready') return pressed === 'done' || pressed === 'cancel' ? 'closing' : 'ready'
+  if (m.status !== 'running') return 'off'
+  return pressed === 'open' ? 'opening' : 'offer'
+}
+
+// Whether the big screen takes the owner's mouse and keys. Never while the recording may still run after the press.
+export function ownerCanType(step: PasswordStep): boolean {
+  return step === 'offer' || step === 'ready'
 }
 
 // Failed reads of the team in a row after which the page says it is reconnecting (one miss is a blip).

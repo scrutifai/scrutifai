@@ -51,6 +51,11 @@
 .team-zoom button:disabled { opacity: 0.4; }
 .team-overview-top { display: flex; flex-direction: column; gap: 6px; align-self: center; width: min(calc(440px * var(--tz, 1)), 100%); }
 .team-overview-cols { display: grid; gap: 12px; align-items: start; }
+/* a team with no sub-Leads (at most 4 computers): the Lead over its workers, across the whole width */
+.is-few .team-overview-top { width: 100%; }
+.is-few .team-overview-top > .team-tree-tile { align-self: center; width: 45%; }
+.is-few .team-overview-top > .team-tree-row { grid-template-columns: repeat(auto-fit, 45%); justify-content: center; gap: 12px; }
+.is-few .team-overview-top > .team-tree-row[data-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 /* the experimental third level: a sub-Lead's group Leads side by side, each over its own workers, one under the other */
 .team-tree-subs { display: grid; gap: 6px; align-items: start; margin-top: max(32px, calc(48px * var(--tz, 1))); }
 .team-tree-subgroup { padding: 4px 4px 4px 8px; gap: 4px; background: var(--tp-bg); }
@@ -68,3 +73,8 @@
 .team-tab-more select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .team-tab-more:has(select:focus-visible) { outline: 2px solid var(--tp-focus); }
 .team-chip.is-sublead { background: rgba(245, 185, 66, 0.14); border-color: rgba(245, 185, 66, 0.4); color: #f6cf7d; }
+
+/* stepping away (components/team/Away.tsx); its colours are with the rest of the light page in o1.css */
+.team-away, .team-setup-open, .team-bar .team-stop { white-space: nowrap; flex: none; }
+.team-away-note { margin: 0; padding: 8px 16px; border-bottom: 1px solid; font-size: 13px; line-height: 1.45; }
+.team-away-failed { color: var(--tp-red); font-size: 12px; white-space: nowrap; }

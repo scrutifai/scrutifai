@@ -1,0 +1,15 @@
+{
+  "PasswordManagerEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "BrowserSignin": 0,
+  "DeveloperToolsAvailability": 2,
+  "RemoteDebuggingAllowed": false,
+  "AllowFileSelectionDialogs": false,
+  "FullscreenAllowed": false,
+  "ExtensionInstallBlocklist": ["*"],
+  "URLBlocklist": ["file://*", "javascript://*", "view-source:*", "devtools://*", "chrome://*", "chrome-untrusted://*"],
+  "NewTabPageLocation": "about:blank",
+  "DownloadDirectory": "/downloads",
+  "PromptForDownloadLocation": false
+}

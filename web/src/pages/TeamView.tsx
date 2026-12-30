@@ -8,6 +8,7 @@
 // under a collapsed All files (docs/superpowers/plans/ws-g-report.md). While the team is live, a computer that has
 // stopped shows its recording where its live screen was, once it is the big one.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AwayButton } from '../components/team/Away'
 import AllFiles, { DownloadButton, Spinner } from '../components/team/AllFiles'
 import ChatPanel from '../components/team/ChatPanel'
 import FilesPanel from '../components/team/FilesPanel'
@@ -53,7 +54,7 @@ import {
   type TeamViewState,
 } from '../team'
 import '../team.css'
-import { focusView, isChannel, isTree } from '../teamTree'
+import { focusView, hasOverview, isChannel, isTree } from '../teamTree'
 import { setupBody, startedLine, type SetupForm } from '../teamSetup'
 
 const WIDTH_KEY = 'scrutifai_team_chat_width'
@@ -102,7 +103,7 @@ export default function TeamView({ id }: { id: string }) {
   const [misses, setMisses] = useState(0) // failed reads in a row: the network dropped (ws-l)
   const [view, setView] = useState<TeamViewState>({ big: 'Lead', tab: CHANNEL, open: true, panel: 'chat' })
   const [seen, setSeen] = useState<Record<string, string | undefined>>({})
-  const [overview, setOverview] = useState(false) // a tree team's Overview instead of Focus (L15)
+  const [overview, setOverview] = useState(false) // the Overview instead of Focus (L15), for a team with two computers or more
   const [voice, setVoice] = useState<VoiceShown | null>(null) // voice mode on: its ring and bar go on the big screen
   const [againNote, setAgainNote] = useState<string | null>(null) // after Start again: this PC's line about the agents
   const voiceNow = useRef(voice)
@@ -192,6 +193,8 @@ export default function TeamView({ id }: { id: string }) {
   const bigMember = members.find((m) => m.label === bigLabel)
   const chatW = clampChatWidth(pref, win)
   const tree = isTree(members)
+  const canOverview = hasOverview(members)
+  const showOverview = canOverview && overview
   const show = (label: string) => {
     setView(focusView(members, label))
     setOverview(false)
@@ -199,6 +202,16 @@ export default function TeamView({ id }: { id: string }) {
   // The owner's job title for a member (null: none). The page reads the team again, so every place shows it.
   async function setJob(label: string, job: string | null) {
     await source!.setJob(label, job)
+    load()
+  }
+  // Pause recording and enter password, and Password entered (components/team/PasswordPause.tsx).
+  async function password(m: TeamMember, press: 'pause' | 'back') {
+    await (press === 'pause' ? source!.pausePassword(m) : source!.passwordEntered(m))
+    load()
+  }
+  // Log in to a website: the private login window (components/team/LoginWindow.tsx).
+  async function login(m: TeamMember, press: 'open' | 'done' | 'cancel', url?: string) {
+    await source!.login(m, press, url)
     load()
   }
   const tiles = { big: bigLabel, model, onShow: show, Screen: source.Screen, onJob: setJob }
@@ -235,6 +248,13 @@ export default function TeamView({ id }: { id: string }) {
   // The answer to "Are you still there?": the team's idle clock starts again, and the next read has no `idle`.
   async function stillHere() {
     await source!.stillHere().catch(() => undefined)
+    load()
+  }
+
+  // Stepping away opens the Lead's chat, where its questions come in: the owner may have only a minute.
+  async function setAway(away: boolean) {
+    await source!.setAway(away)
+    if (away) setView((v) => ({ ...v, tab: 'Lead', open: true, panel: 'chat' }))
     load()
   }
 
@@ -275,8 +295,9 @@ export default function TeamView({ id }: { id: string }) {
           </span>
         )}
         <span className="team-bar-fill" />
-        {tree && !stopped && <ViewSwitch overview={overview} onChange={setOverview} />}
+        {canOverview && !stopped && <ViewSwitch overview={overview} onChange={setOverview} />}
         {!stopped && <SetupPanel feed={feed} onSave={saveSetup} />}
+        {!stopped && <AwayButton away={!!feed.away_at} onAway={setAway} />}
         {feed.seats && !stopped && (
           <span className="team-seats" title={startedText ?? undefined}>
             {t('{used} of {max} computers', { used: feed.seats.used, max: started?.vars?.max ?? feed.seats.max })}
@@ -316,7 +337,7 @@ export default function TeamView({ id }: { id: string }) {
             {!MOCK && <EarlierRecordings id={id} />}
             <AllFiles source={source} members={members} />
           </div>
-        ) : tree && overview ? (
+        ) : showOverview ? (
           <Overview members={members} {...tiles} />
         ) : (
           <>
@@ -352,6 +373,8 @@ export default function TeamView({ id }: { id: string }) {
                     overlay={voice && <VoiceBar v={voice} />}
                     recording={stoppedScreen(source, bigMember)}
                     onJob={(job) => setJob(bigMember.label, job)}
+                    onPassword={(press) => password(bigMember, press)}
+                    onLogin={feed.login_window ? (press, url) => login(bigMember, press, url) : undefined}
                   />
                 </div>
               )}
@@ -405,7 +428,7 @@ export default function TeamView({ id }: { id: string }) {
                 onAccept={accept}
                 onSeen={onSeen}
                 onAddFiles={(target, paths) => source.addFiles(target, paths)}
-                screen={!!bigMember && !(tree && overview)}
+                screen={!!bigMember && !showOverview}
                 onVoice={setVoice}
               />
             )}
@@ -420,7 +443,7 @@ export default function TeamView({ id }: { id: string }) {
           </button>
         )}
       </div>
-      {!stopped && <MessageFlight messages={feed.messages} members={members} overview={tree && overview} />}
+      {!stopped && <MessageFlight messages={feed.messages} members={members} overview={showOverview} />}
       {!stopped && feed.idle && <StillThere idle={feed.idle} onStay={stillHere} onStop={stopNow} />}
     </div>
   )

@@ -241,9 +241,16 @@ test('prompts: rules + role with every placeholder filled; worker task added whe
     WORKERS: 'W1', BRIEF: 'Find grants', TASK: 'List 10 UK grants', MODELS: '' });
   assert.match(w, /List 10 UK grants/);
   assert.doesNotMatch(w, /\{\{[A-Z_]+\}\}/);
-  // rule 4: work in the app on screen and keep it open; a bare desktop looks stuck (the package copies the repo's rules)
-  assert.match(w, /a bare\s+desktop looks stuck/);
+  // rule 4: work in the app on screen and keep it open (the package copies the repo's rules)
+  assert.match(w, /do it in an app on your desktop and keep that app open/);
   assert.match(w, /keep a terminal open/);
+  // rule 1: a question is answered, not turned into a project, and the Lead sizes the job before it plans
+  assert.match(w, /Do what was asked, no more/);
+  assert.match(lead, /It stays a question even when a project could be built around it/);
+  // the Lead keeps the board with the gantt command and delivers the record; a worker is not told to write on it
+  assert.match(lead, /gantt plan \/home\/agent\/team\/plan\.json/);
+  assert.match(lead, /gantt export \/home\/agent\/output\/project-record\.xlsx/);
+  assert.doesNotMatch(w, /gantt/);
 });
 
 test('a team start for Codex uses the user\'s real Codex home: the folder of the install\'s start check is never its CODEX_HOME', async () => {

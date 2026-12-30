@@ -291,6 +291,27 @@ async def test_password_pause_from_running_takes_control_privately(client, db, h
     assert r.status_code == 200 and isinstance(hub.commands[-1][1], HandBack)
 
 
+async def test_password_entered_tells_the_owners_agent(client, db, hub):
+    """The owner's own agent may be waiting for the login in wait_for_message, and the host cannot reach it."""
+    rid = str(await _computer(db))
+
+    async def notes():
+        return [e.payload for e in await events_of(db, uuid.UUID(rid)) if e.kind == "user_message"]
+
+    await client.post(f"/runs/{rid}/password-pause", headers=A)
+    assert await notes() == []
+    hub.fail["hand_back"] = "unknown run"
+    assert (await client.post(f"/runs/{rid}/hand-back", json={}, headers=A)).status_code == 502
+    assert await notes() == []  # the agent does not have the computer back yet
+    hub.fail.clear()
+    assert (await client.post(f"/runs/{rid}/hand-back", json={}, headers=A)).status_code == 200
+    assert await notes() == [{"text": runs_mod.PASSWORD_NOTE, "system": True}]
+    # an ordinary takeover's hand back says nothing about a password
+    await client.post(f"/runs/{rid}/take-control", headers=A)
+    await client.post(f"/runs/{rid}/hand-back", json={}, headers=A)
+    assert len(await notes()) == 1
+
+
 async def test_password_pause_during_takeover_sends_password_pause(client, db, hub):
     rid = str(await _computer(db))
     await client.post(f"/runs/{rid}/take-control", headers=A)

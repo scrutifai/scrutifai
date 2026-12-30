@@ -143,6 +143,11 @@ FREEZE = ["python3", "/opt/desk/freeze.py"]
 # MKV survives an abrupt stop. It is remuxed to MP4 at the end, under a fresh name that is deleted first.
 RECORDER_USER = "1001:1001"
 REC_DIR = "/rec"
+# The private login window: a third Linux user, so the agent cannot read its passwords, cookies or memory.
+LOGIN_USER = "1002:1002"
+LOGIN = ["python3", "/opt/desk/login.py"]
+LOGIN_SECONDS = 70.0  # `open` waits at most 10 s for each of its screen and view and 30 s for the browser
+LOGIN_OLD_IMAGE = "this computer is from before the login window. Start a new one to use it"
 # A part stops by itself (ffmpeg's -fs, which ends the file properly) once /rec has only REC_RESERVE bytes left, so the
 # recording made until then stays whole and the small files (the pid, the log) can still be written. ffmpeg passes its
 # limit by up to one MKV cluster (5 MiB at most). With less than REC_MIN_PART to record into, no part is started.
@@ -814,6 +819,30 @@ class RunSupervisor:
             if self._stop_seen or self.finished:
                 raise RuntimeError("the run is stopping")
             yield chunk
+
+    async def login_window(self, action: str, url: str = "") -> dict:
+        """The private login window (LoginWindow): run login.py as its own user and return what it printed. Off the
+        command lock, like run_exec. Raises ExecRefused with the reason when it did not work."""
+        if self.finished:
+            raise ExecRefused("the run has ended")
+        if self._stop_seen:
+            raise ExecRefused("the run is stopping")
+        if self.container is None or self.harness is None:
+            raise ExecRefused("the run has not started yet")
+        self.last_activity = time.monotonic()
+        cmd = [*LOGIN, action, *([url] if action == "open" else [])]
+        call = functools.partial(self.runner.exec_wait, self.container, cmd, user=LOGIN_USER, workdir="/")
+        code, out = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(_EXEC_POOL, call), LOGIN_SECONDS)
+        if code == SCRIPT_MISSING:
+            raise ExecRefused(LOGIN_OLD_IMAGE)
+        try:
+            said = json.loads(out.decode(errors="replace").strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            said = {}
+        if code != 0 or not said.get("ok"):
+            log.warning("run %s: login window %s exited %s: %s", self.run_id, action, code, out[-300:])
+            raise ExecRefused(said.get("error") or "the login window did not work")
+        return {k: v for k, v in said.items() if k != "ok"}
 
     async def run_exec(
         self, kind: str, command: str = "", tool: str = "", arguments: dict | None = None, timeout_s: int = 30,

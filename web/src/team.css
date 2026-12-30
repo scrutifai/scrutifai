@@ -279,7 +279,7 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
   display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 8px; flex: none;
   background: var(--tp-blue-bg); border: 1px solid transparent; color: #fff; font-weight: 600; font-size: 13px; text-decoration: none; cursor: pointer;
 }
-.team-btn:hover:not(:disabled) { filter: brightness(1.1); }
+.team-page .team-btn:hover:not(:disabled) { background: var(--tp-blue-bg); border-color: transparent; filter: brightness(1.1); }
 .team-btn:disabled { opacity: 0.6; cursor: default; }
 .team-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .team-saved-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -495,3 +495,21 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
 .team-idle-box p { margin: 0 0 20px; color: var(--tp-muted); font-size: 14px; line-height: 1.5; }
 .team-idle-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .team-idle-actions .team-stop { min-height: 36px; cursor: pointer; }
+
+/* the password pause: a button in the big computer's header, and a bar under it while the recording is paused */
+.team-page .team-pw-btn {
+  position: relative; z-index: 3; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; flex: none;
+  border: 1px solid var(--tp-line-2); border-radius: 8px; background: transparent; color: var(--tp-ink); font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.team-page .team-pw-btn:hover:not(:disabled) { background: var(--tp-raise); border-color: var(--tp-line-2); }
+.team-pw-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.team-pw-bar { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 16px; background: rgba(245, 185, 66, 0.16); border-block: 1px solid rgba(245, 185, 66, 0.5); flex: none; }
+.team-pw-bar.is-ready { background: rgba(61, 220, 132, 0.14); border-color: rgba(61, 220, 132, 0.5); }
+.team-pw-bar.is-bad { background: rgba(255, 107, 107, 0.14); border-color: rgba(255, 107, 107, 0.5); }
+.team-pw-bar p { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--tp-ink); font-size: 13px; line-height: 1.4; }
+.team-pw-bar .team-btn { flex: none; white-space: nowrap; }
+/* the private login window (LoginWindow.tsx) uses the same bar */
+.team-page .team-pw-bar .team-btn.is-quiet, .team-page .team-pw-bar .team-btn.is-quiet:hover:not(:disabled) { background: transparent; border-color: var(--tp-line-2); color: var(--tp-ink); }
+.team-login-site { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.team-page .team-login-url { flex: 0 1 260px; min-width: 120px; height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--tp-line-2); background: var(--tp-card); color: var(--tp-ink); font-size: 14px; }
+.team-main .team-main-fit:has(.team-pw-bar) { width: min(100cqw, calc((100cqh - 104px) * 1.6)); }

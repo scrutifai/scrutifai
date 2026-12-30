@@ -33,11 +33,13 @@ test('Claude Code plugin: plugin.json, a marketplace that lists it from ./, and 
   assert.match(mcp.url, /\/mcp\}?$/)
 })
 
-test('Claude directory plugin: same server and computer skill as the Claude Code plugin, and nothing runs npx', () => {
+test('Claude directory plugin: same server as the Claude Code plugin, a computer skill that writes its own file commands, and nothing runs npx', () => {
   assert.equal(json('claude-directory-plugin/.claude-plugin/plugin.json').name, 'scrutifai')
   assert.deepEqual(json('claude-directory-plugin/.mcp.json'), json('claude-code-plugin/.mcp.json'))
   const computers = 'skills/scrutifai-computers/SKILL.md'
-  assert.equal(read(`claude-directory-plugin/${computers}`), read(`claude-code-plugin/${computers}`))
+  // Since 0.1.1 the directory copy writes the two file commands itself, so the texts differ in how files move.
+  assert.deepEqual(frontmatter(read(`claude-directory-plugin/${computers}`)), frontmatter(read(`claude-code-plugin/${computers}`)))
+  assert.match(read(`claude-directory-plugin/${computers}`), /^## Move files$/m)
   assert.equal(existsSync(new URL('../../integrations/claude-directory-plugin/commands', import.meta.url)), false)
   for (const p of ['README.md', computers, 'skills/scrutifai-team/SKILL.md']) assert.doesNotMatch(read(`claude-directory-plugin/${p}`), /\bnpx\b/, p)
 })

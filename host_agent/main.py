@@ -27,6 +27,7 @@ free (default 5, 0 = no check; `HostAgent.disk_low`): the Reply's error is
 import asyncio
 import collections
 import contextlib
+import functools
 import logging
 import os
 import re
@@ -45,6 +46,7 @@ from core.hostproto import (
     Hello,
     HoldRun,
     KeptFiles,
+    LoginWindow,
     OpenTunnel,
     PasswordPause,
     Reply,
@@ -63,13 +65,15 @@ from core.hostproto import (
 )
 from core.registry import get
 from host_agent.cpu_watch import SAMPLE_SECONDS, WINDOW_SECONDS, CpuWatch
-from host_agent.docker_runner import DockerRunner, container_name, run_noexec
+from host_agent.docker_runner import DockerRunner, container_name, run_noexec, unframe
 from host_agent.snapshots import SnapshotUploader
 from host_agent.supervisor import (
     HttpDownloader,
     HttpSnapshotDownloader,
     ExecRefused,
     HttpUploader,
+    LOGIN,
+    LOGIN_USER,
     RunSupervisor,
     safe_output_path,
 )
@@ -364,6 +368,11 @@ class HostAgent:
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
             return None
+        if isinstance(msg, LoginWindow):
+            task = asyncio.create_task(self._login_window(msg))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+            return None
         if isinstance(msg, KeptFiles):
             task = asyncio.create_task(self._kept_files(msg))
             self._tasks.add(task)
@@ -526,27 +535,47 @@ class HostAgent:
             reply = Reply(req_id=msg.req_id, ok=False, error=str(e) or type(e).__name__)
         self.outbox.put(reply)
 
+    async def _login_window(self, msg: LoginWindow) -> None:
+        """Do one LoginWindow and put its Reply in the outbox. Never raises (except cancellation)."""
+        run = self.runs.get(msg.run_id)
+        try:
+            if run is None:
+                raise ExecRefused("unknown run")
+            reply = Reply(req_id=msg.req_id, ok=True, data=await run.sup.login_window(msg.action, msg.url))
+        except ExecRefused as e:
+            reply = Reply(req_id=msg.req_id, ok=False, error=str(e))
+        except Exception as e:  # noqa: BLE001
+            log.warning("run %s: login window %s: %s: %s", msg.run_id, msg.action, type(e).__name__, e)
+            reply = Reply(req_id=msg.req_id, ok=False, error="the login window did not work")
+        self.outbox.put(reply)
+
     # -- VNC tunnel --------------------------------------------------------------------------------
 
     async def _open_tunnel(self, msg: OpenTunnel) -> str | None:
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(container_name(msg.run_id), VNC_PORT), timeout=5
-            )
-        except (OSError, TimeoutError) as e:
+            if msg.screen == "login":  # it has no port: only its own user can reach its socket
+                run = self.runs[msg.run_id]
+                sock = await asyncio.to_thread(self.runner.exec_socket, run.sup.container, [*LOGIN, "stream"], LOGIN_USER)
+                reader, writer = await asyncio.open_connection(sock=sock)
+            else:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(container_name(msg.run_id), VNC_PORT), timeout=5
+                )
+        except Exception as e:  # noqa: BLE001
             return f"vnc unreachable: {type(e).__name__}"
-        task = asyncio.create_task(self._pipe(msg, reader, writer))
+        read = functools.partial(unframe, reader) if msg.screen == "login" else functools.partial(reader.read, TUNNEL_CHUNK)
+        task = asyncio.create_task(self._pipe(msg, read, writer))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return None
 
-    async def _pipe(self, msg: OpenTunnel, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _pipe(self, msg: OpenTunnel, read, writer: asyncio.StreamWriter) -> None:
         url = f"{self.control_url}/hosts/tunnel/{msg.tunnel_id}"
         try:
             async with connect(url, additional_headers={"X-Host-Token": self.token}, proxy=None, max_size=None) as ws:
 
                 async def up():
-                    while data := await reader.read(TUNNEL_CHUNK):
+                    while data := await read():
                         await ws.send(data)
 
                 async def down():
