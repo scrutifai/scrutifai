@@ -5,6 +5,7 @@ import type { ComponentType } from 'react'
 import { api, saveLink } from '../../api'
 import { batches } from '../../batches'
 import type { LinkRequest, MemberOutputs, TeamFeed, TeamFiles, TeamMember, TeamResults } from '../../team'
+import { addBody } from '../../teamAdd'
 import type { SetupBody } from '../../teamSetup'
 import { ADD_BATCH, checkLink } from '../../teamFiles'
 
@@ -27,6 +28,8 @@ export interface TeamSource {
   stop(): Promise<void>
   stillHere(): Promise<void> // the answer to "Are you still there?" (POST /teams/{id}/still-here)
   setAway(away: boolean): Promise<void> // Stepping away and I'm back (PUT /teams/{id}/away)
+  setSubagents(on: boolean): Promise<void> // the Set-up panel's Subagents switch (PUT /teams/{id}/subagents)
+  addComputers(count: number, note: string): Promise<void> // Add computers (POST /teams/{id}/computers)
   // The Set-up panel (PUT /teams/{id}/setup): the shape, GPU, models and auto start. started: labels it started now.
   saveSetup(body: SetupBody): Promise<{ started: string[] }>
   // Paths already in the owner's Files, put into a live member's computer (POST /runs/{id}/files, 20 at a time).
@@ -69,6 +72,12 @@ export function realSource(id: string): TeamSource {
     },
     async setAway(away) {
       await api('PUT', `/teams/${id}/away`, { away })
+    },
+    async setSubagents(on) {
+      await api('PUT', `/teams/${id}/subagents`, { on })
+    },
+    async addComputers(count, note) {
+      await api('POST', `/teams/${id}/computers`, addBody(count, note))
     },
     saveSetup: (body) => api<{ started: string[] }>('PUT', `/teams/${id}/setup`, body),
     async addFiles(target, paths) {

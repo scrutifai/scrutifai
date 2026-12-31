@@ -75,6 +75,34 @@ def _room_text(who: str, kind: str, have: int, most: int) -> str:
     return f"{who} has {have} of {most} {kind}s in the set-up: propose at most {most - have} more"
 
 
+def _model_reasons(entries: list[dict], layout, models: list[dict]) -> list[str]:
+    allowed = setup(layout)["models"]
+    if not allowed:
+        return []
+    out = []
+    for e in entries:
+        if e.get("model") not in allowed:
+            name = team_api.model_name(models, e.get("model")) or e.get("model")
+            names = ", ".join(team_api.model_name(models, i) or i for i in allowed)
+            uses = f"uses {name}" if name else "names no model"
+            out.append(f"{e['label']} {uses}: the set-up allows only {names}")
+    return out
+
+
+def _duplicate_reasons(entries: list[dict], members: list[dict]) -> list[str]:
+    tasks = {_norm(x.get("task")): x["label"] for x in members if x.get("task")}
+    seen: dict[str, str] = {}
+    out = []
+    for e in entries:
+        key = _norm(e.get("task"))
+        if key in tasks:
+            out.append(f"{e['label']}'s task is the same as {tasks[key]}'s, which is already in the team")
+        elif key in seen:
+            out.append(f"{seen[key]} and {e['label']} have the same task")
+        seen.setdefault(key, e["label"])
+    return out
+
+
 def check(layout: dict, members: list[dict], entries: list[dict], proposer: str, seats: int,
           models: list[dict]) -> Fit:
     """Does a proposal fit the owner's set-up? `members`: the team's computers ever, [{"label", "role", "task",
@@ -85,7 +113,7 @@ def check(layout: dict, members: list[dict], entries: list[dict], proposer: str,
     reasons: list[str] = []  # what does not fit
     subs_new = [e for e in entries if e.get("role") == "lead"]
     workers_new = [e for e in entries if e.get("role") != "lead"]
-    cap = min(seats, team_api.layout_size(lay))
+    cap = min(seats, team_api.layout_size(lay) + _past(lay, members))
     seat_room = cap - len(members)
     # F1 structure, F5 full
     if proposer == team_api.LEAD:
@@ -126,25 +154,8 @@ def check(layout: dict, members: list[dict], entries: list[dict], proposer: str,
     # F2 count
     if len(entries) > seat_room:
         reasons.append(f"the team has {team_api._plural(max(seat_room, 0), 'free seat')} (at most {cap} computers)")
-    # F3 models
-    allowed = setup(layout)["models"]
-    if allowed:
-        for e in entries:
-            if e.get("model") not in allowed:
-                name = team_api.model_name(models, e.get("model")) or e.get("model")
-                names = ", ".join(team_api.model_name(models, i) or i for i in allowed)
-                uses = f"uses {name}" if name else "names no model"
-                reasons.append(f"{e['label']} {uses}: the set-up allows only {names}")
-    # F4 duplicates
-    tasks = {_norm(x.get("task")): x["label"] for x in members if x.get("task")}
-    seen: dict[str, str] = {}
-    for e in entries:
-        key = _norm(e.get("task"))
-        if key in tasks:
-            reasons.append(f"{e['label']}'s task is the same as {tasks[key]}'s, which is already in the team")
-        elif key in seen:
-            reasons.append(f"{seen[key]} and {e['label']} have the same task")
-        seen.setdefault(key, e["label"])
+    reasons += _model_reasons(entries, layout, models)  # F3
+    reasons += _duplicate_reasons(entries, members)  # F4
     # F6 GPU: never a misfit
     left = (1 if lay.get("gpu") else 0) - sum(1 for x in members if x.get("gpu"))
     gpu, no_gpu = {}, []
@@ -166,6 +177,27 @@ def check(layout: dict, members: list[dict], entries: list[dict], proposer: str,
                                 *((subs_room, own_room) if proposer == team_api.LEAD else (leads_room, group_room)))
         why += " Propose again so it fits, and it starts at once."
     return Fit(False, why=why, full=full, gpu=gpu, no_gpu=no_gpu)
+
+
+def _past(lay: dict, members: list[dict]) -> int:
+    """The main Lead's computers past the set-up (the owner added them, or pressed Start workers by hand): they take no
+    room from the sub-Leads' groups."""
+    subs = sum(1 for x in members if x["role"] == team_api.SUBLEAD and team_api.lead_level(x["label"]) == 1)
+    own = sum(1 for x in members if _W.match(str(x["label"])))
+    return max(subs - lay["sub_leads"], 0) + max(own - lay["lead_workers"], 0)
+
+
+def check_added(entries: list[dict], members: list[dict], asked: int, layout, models: list[dict]) -> Fit:
+    """Does the main Lead's proposal fit what the owner added with Add computers (`asked`)? The shape does not matter,
+    the number, the allowed models and the duplicates do."""
+    reasons = []
+    if len(entries) > asked:
+        reasons.append(f"the owner added {team_api._plural(asked, 'computer')} and this proposes {len(entries)}")
+    reasons += _model_reasons(entries, layout, models) + _duplicate_reasons(entries, members)
+    if not reasons:
+        return Fit(True)
+    return Fit(False, why=f"This proposal does not start by itself: {'; '.join(reasons)}. Propose at most "
+                          f"{team_api._plural(asked, 'worker')} for the computers the owner added, and they start at once.")
 
 
 def _group_caps(lay: dict, lead: str) -> tuple[int, int]:
@@ -217,7 +249,7 @@ def room(layout, members: list[dict], seats: int, models: list[dict]) -> dict | 
     return {
         "auto_start": is_on(layout),
         "layout": team_api.layout_text(lay),
-        "seats_left": max(min(seats, team_api.layout_size(lay)) - len(members), 0),
+        "seats_left": max(min(seats, team_api.layout_size(lay) + _past(lay, members)) - len(members), 0),
         "sub_leads_left": max(lay["sub_leads"] - len(subs), 0),
         "lead_workers_left": max(lay["lead_workers"] - sum(1 for x in members if _W.match(str(x["label"]))), 0),
         "group_workers_left": {s: max(left[s][0][0] - left[s][1][0], 0) for s in leads},
@@ -260,10 +292,12 @@ class Outcome:
     new: bool = True  # misfit: not told before for this proposal (M7)
 
 
-async def _start(db: AsyncSession, hub, team: Team, p: TeamProposal, fit: Fit) -> Outcome:
+async def _start(db: AsyncSession, hub, team: Team, p: TeamProposal, fit: Fit, added: bool = False) -> Outcome:
     """Start a fitting proposal as the owner's press would; the caller holds the team's lock. An HTTPException from
-    the start comes through: the proposal is back to pending (accept_proposal's _abandon)."""
+    the start comes through: the proposal is back to pending (accept_proposal's _abandon). `added`: it fits what the
+    owner added with Add computers, not the set-up."""
     proposer = p.proposer or team_api.LEAD
+    pid = p.id
     out = await team_api.accept_proposal(db, hub, team.user_id, team.id, p.id, gpu=fit.gpu, auto=True, locked=True)
     started = out["members"]
     names = [m["label"] for m in started]
@@ -271,15 +305,24 @@ async def _start(db: AsyncSession, hub, team: Team, p: TeamProposal, fit: Fit) -
         await db.commit()
         return Outcome("already", ALREADY)
     no_free = [m["label"] for m in started if fit.gpu.get(m["label"]) and not m["gpu"]]  # G4: no GPU free on a host
-    team_api.add_system_line(db, team.id, f"Auto start: {', '.join(names)} {_verb(names)} starting ({proposer}'s proposal fits your set-up)")
+    if added:
+        p = await db.get(TeamProposal, pid, populate_existing=True)
+        p.workers = [{**dict(w), "added": True} for w in p.workers or []]  # the card says who started it
+        team_api.add_system_line(db, team.id, f"{', '.join(names)} {_verb(names)} starting: you added {'it' if len(names) == 1 else 'them'}")
+    else:
+        team_api.add_system_line(db, team.id, f"Auto start: {', '.join(names)} {_verb(names)} starting ({proposer}'s proposal fits your set-up)")
     for label in fit.no_gpu:
         team_api.add_system_line(db, team.id, f"{label} asked for a GPU, but the set-up has none left. It runs without one.")
     await db.commit()
     channel = "" if proposer == team_api.LEAD else f" in #{proposer}"
-    text = (f"Your proposal fits the owner's set-up, so it started at once (auto start): {', '.join(names)} {_verb(names)} "
+    because = ("The owner added computers, so your proposal started at once" if added
+               else "Your proposal fits the owner's set-up, so it started at once (auto start)")
+    text = (f"{because}: {', '.join(names)} {_verb(names)} "
             f"starting. Each one's task is pinned (team_pins{channel}). Combine their results when they report.")
     if lead := next((m["label"] for m in started if m["role"] == team_api.SUBLEAD), None):
-        text += f" Each {team_api.lead_name(lead)} proposes its own workers; those that fit the set-up start at once too."
+        text += f" Each {team_api.lead_name(lead)} proposes its own workers; " + (
+            "the owner starts them, unless they fit a set-up with auto start on." if added
+            else "those that fit the set-up start at once too.")
     text += "".join(f" {label} asked for a GPU, but the set-up has none left: it runs without one." for label in fit.no_gpu)
     text += "".join(f" {label} {team_api.GPU_NONE_FREE}" for label in no_free)
     return Outcome("started", text, names)
@@ -296,14 +339,23 @@ async def _told(db: AsyncSession, team_id: uuid.UUID, p: TeamProposal, line: str
     return bool(n)
 
 
+# For the main Lead only, after a misfit: the owner's own words in the chat are more than the set-up.
+OWNER_ASKED = (
+    " If the owner asked for these computers in the chat, do not propose fewer: this proposal waits on the team page as "
+    "it is. Tell the owner to press Start workers on it."
+)
+
+
 async def auto_one(db: AsyncSession, hub, team_id: uuid.UUID, proposal_id: uuid.UUID) -> Outcome:
-    """Check one proposal against the set-up and start it when it fits, all under the team's lock (M2, M3)."""
+    """Check one proposal and start it when it fits, all under the team's lock (M2, M3): the main Lead's against what
+    the owner added with Add computers (`teams.extra_computers`) first, then each one against the set-up."""
     async with team_api.team_lock(db, team_id):
         team = await db.get(Team, team_id, populate_existing=True)
-        if team is None or team.stopped_at is not None or not is_on(team.layout):
+        p = await db.get(TeamProposal, proposal_id, populate_existing=True)
+        asked = team.extra_computers if team is not None and (p.proposer or team_api.LEAD) == team_api.LEAD else 0
+        if team is None or team.stopped_at is not None or not (is_on(team.layout) or asked):
             await db.commit()
             return Outcome("off")
-        p = await db.get(TeamProposal, proposal_id, populate_existing=True)
         if p.status == "accepted":
             await db.commit()
             return Outcome("already", ALREADY)
@@ -311,16 +363,24 @@ async def auto_one(db: AsyncSession, hub, team_id: uuid.UUID, proposal_id: uuid.
             await db.commit()
             return Outcome("replaced", REPLACED)
         proposer = p.proposer or team_api.LEAD
-        fit = await fit_of(db, team, p)
+        fit, added = Fit(False), False
+        if asked:
+            rows = member_rows(await team_api.members(db, team_id))
+            fit = check_added(entries_of(p), rows, asked, team.layout, list(team.models or []))
+            added = fit.ok
+        if not fit.ok and is_on(team.layout):
+            by_setup = await fit_of(db, team, p)
+            fit = fit if asked and not by_setup.ok else by_setup  # a misfit while computers were added: say how many
         if not fit.ok:
             line = f"{proposer}'s proposal waits for you. {fit.why}"
             new = not await _told(db, team_id, p, line)
             if new:
                 team_api.add_system_line(db, team_id, line)
             await db.commit()
-            return Outcome("misfit", fit.why, new=new)
+            hint = OWNER_ASKED if proposer == team_api.LEAD and not asked else ""
+            return Outcome("misfit", fit.why + hint, new=new)
         try:
-            return await _start(db, hub, team, p, fit)
+            return await _start(db, hub, team, p, fit, added)
         except HTTPException as e:
             await db.rollback()
             if e.status_code == 409 and "replaced" in str(e.detail):  # M4

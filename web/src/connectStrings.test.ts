@@ -104,6 +104,8 @@ const STRINGS = [
   "Ask your agent: \"Use ScrutifAI to …\". It sends you a link to watch the computers work.",
   "Any MCP client",
   "API",
+  // the Upgrade button of the app bar (lib/coreNav.ts upgradeTo)
+  "Upgrade",
   // the open edition's own sentences (connect.ts)
   "It finds the agents on this computer and adds ScrutifAI to each one, with our skills where the tool has them.",
   "It works when you started ScrutifAI with npx scrutifai start.",

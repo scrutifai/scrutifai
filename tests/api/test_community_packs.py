@@ -106,7 +106,8 @@ async def test_a_good_list_is_given_sorted_by_category_then_name_and_without_the
     assert out["packs"][1] == {
         "id": "taskwarrior", "name": "Taskwarrior", "summary": "Taskwarrior does things.", "category": "Business and planning",
         "version": "3.4.1", "size_mb": 0, "licence": "MIT", "source": "Debian 13 (deb.debian.org)",
-        "author": "some-github-login", "tested": False, "needs": [], "apps": ["Taskwarrior"], "removed": False,
+        "author": "some-github-login", "github": "", "tested": False, "needs": [], "apps": ["Taskwarrior"], "removed": False,
+        "stars": None,
     }
     assert (out["packs"][2]["size_mb"], out["packs"][2]["tested"]) == (40, True)
     assert (out["packs"][2]["needs"], out["packs"][2]["apps"]) == (["taskwarrior"], ["Zim", "Zim Notes"])
@@ -152,7 +153,8 @@ async def test_entries_that_do_not_fit_are_dropped_and_other_bad_texts_are_empti
     assert by_id["ok"]["name"] == "Ok"  # the first of two with one id
     assert by_id["odd"] == {
         "id": "odd", "name": "Odd", "summary": "Odd.", "category": "", "version": "", "size_mb": 0,
-        "licence": "", "source": "", "author": "", "tested": False, "needs": ["ok", "zim"], "apps": ["Odd", "Odd too"], "removed": False,
+        "licence": "", "source": "", "author": "", "github": "", "tested": False, "needs": ["ok", "zim"], "apps": ["Odd", "Odd too"],
+        "removed": False, "stars": None,
     }
     sizes = by_id["sizes"]
     assert (sizes["size_mb"], sizes["needs"], sizes["apps"], sizes["version"], sizes["author"], sizes["category"]) == (0, [], [], "", "", "")
@@ -384,3 +386,189 @@ async def test_not_signed_in_is_refused(client, lst, monkeypatch):
 async def test_it_only_reads(client):
     for method in ("post", "put", "delete"):
         assert (await getattr(client, method)("/community-packs", headers=H)).status_code == 405
+
+
+# ---- stars: how many stars a program's GitHub project has ----------------------------------------------------------
+
+
+class FakeGitHub:
+    """The list's address and GitHub's in one. Keeps the projects GitHub was asked about, in order."""
+
+    def __init__(self, lst: FakeList, stars: dict):
+        self.lst = lst
+        self.stars = stars  # project -> its stars, minus a status to answer with, an Exception to raise, or a whole body
+        self.asked: list[str] = []
+        self.requests: list[httpx.Request] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host != "api.github.com":
+            return self.lst.handler(request)
+        self.requests.append(request)
+        assert request.url.path.startswith("/repos/")
+        project = request.url.path[len("/repos/"):]
+        self.asked.append(project)
+        said = self.stars.get(project, -404)
+        if isinstance(said, Exception):
+            raise said
+        if type(said) is int and said >= 0:
+            return httpx.Response(200, json={"full_name": project, "stargazers_count": said, "forks_count": 3})
+        if type(said) is int:
+            return httpx.Response(-said, json={"message": "no"})
+        return httpx.Response(200, content=said)
+
+
+@pytest.fixture
+def hub(monkeypatch, lst):
+    fake = FakeGitHub(lst, {"duckdb/duckdb": 38210, "gohugoio/hugo": 81000})
+    monkeypatch.setattr(mod, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake.handler)))
+    lst.body = {
+        "format": 1,
+        "packs": [
+            pack("duckdb", "DuckDB", github="duckdb/duckdb"),
+            pack("hugo", "Hugo", github="gohugoio/hugo"),
+            pack("taskwarrior", "Taskwarrior"),
+        ],
+    }
+    return fake
+
+
+async def _settled() -> None:
+    """Wait for the round that is asking GitHub, when there is one."""
+    if mod._stars.task is not None:
+        await asyncio.wait({mod._stars.task})
+
+
+def _stars_of(out: dict) -> dict:
+    return {p["id"]: p["stars"] for p in out["packs"]}
+
+
+async def test_the_stars_of_each_github_project_are_on_the_first_answer(client, hub):
+    out = await _get(client)
+    assert _stars_of(out) == {"duckdb": 38210, "hugo": 81000, "taskwarrior": None}
+    assert [p["github"] for p in out["packs"]] == ["duckdb/duckdb", "gohugoio/hugo", ""]
+    # one request for each project the list names, and none for a program that names no project
+    assert hub.asked == ["duckdb/duckdb", "gohugoio/hugo"]
+    # GitHub is asked as anybody: no key and no token goes with a request
+    for r in hub.requests:
+        assert str(r.url).startswith("https://api.github.com/repos/")
+        assert "authorization" not in r.headers and "cookie" not in r.headers
+        assert r.headers["user-agent"] == "ScrutifAI"
+    assert (mod.STARS_KEEP_S, mod.STARS_RETRY_S, mod.STARS_MAX) == (24 * 3600, 3600, 40)
+
+
+async def test_the_stars_are_asked_once_a_day_and_not_for_each_page(client, hub, clock):
+    first = await _get(client)
+    for _ in range(3):
+        assert await _get(client) == first
+    assert len(hub.asked) == 2
+    # the list is read again every ten minutes, the stars are not
+    clock.t += mod.KEEP_S + 1
+    assert _stars_of(await _get(client)) == _stars_of(first)
+    assert (len(hub.lst.requests), len(hub.asked)) == (2, 2)
+    clock.t += mod.STARS_KEEP_S - mod.KEEP_S - 2
+    await _get(client)
+    await _settled()
+    assert len(hub.asked) == 2
+    # after a day they are asked again. The answer does not wait for GitHub: it has the counts from before
+    clock.t += 2
+    hub.stars["duckdb/duckdb"] = 40000
+    assert _stars_of(await _get(client))["duckdb"] == 38210
+    await _settled()
+    assert hub.asked == ["duckdb/duckdb", "gohugoio/hugo", "duckdb/duckdb", "gohugoio/hugo"]
+    assert _stars_of(await _get(client)) == {"duckdb": 40000, "hugo": 81000, "taskwarrior": None}
+
+
+@pytest.mark.parametrize("said", [-403, -429, -500, -503, httpx.ConnectError("no route"), httpx.ReadTimeout("slow"), OSError("down")])
+async def test_when_github_refuses_or_cannot_be_reached_the_page_gets_the_list_without_stars(client, hub, clock, said):
+    hub.stars["duckdb/duckdb"] = said
+    out = await _get(client)
+    assert (out["available"], out["stale"]) == (True, False)
+    assert [p["id"] for p in out["packs"]] == ["duckdb", "hugo", "taskwarrior"]
+    assert _stars_of(out) == {"duckdb": None, "hugo": None, "taskwarrior": None}
+    # the round ended at the refusal, and GitHub is not asked again for an hour, whoever opens the page
+    assert hub.asked == ["duckdb/duckdb"]
+    clock.t += mod.STARS_RETRY_S - 1
+    assert _stars_of(await _get(client, {"X-Dev-User": "other@example.com"})) == {"duckdb": None, "hugo": None, "taskwarrior": None}
+    await _settled()
+    assert hub.asked == ["duckdb/duckdb"]
+    # then it is asked again, and the counts come
+    clock.t += 2
+    hub.stars["duckdb/duckdb"] = 38210
+    await _get(client)
+    await _settled()
+    assert _stars_of(await _get(client)) == {"duckdb": 38210, "hugo": 81000, "taskwarrior": None}
+
+
+async def test_a_refusal_keeps_the_counts_that_were_read_before(client, hub, clock):
+    assert _stars_of(await _get(client))["duckdb"] == 38210
+    clock.t += mod.STARS_KEEP_S + 1
+    hub.stars["duckdb/duckdb"] = -403
+    await _get(client)
+    await _settled()
+    assert _stars_of(await _get(client)) == {"duckdb": 38210, "hugo": 81000, "taskwarrior": None}
+
+
+async def test_a_github_that_does_not_answer_holds_the_page_three_seconds_at_most(lst, monkeypatch):
+    async def never(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.github.com":
+            await asyncio.sleep(3600)
+        return lst.handler(request)
+
+    monkeypatch.setattr(mod, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(never)))
+    monkeypatch.setattr(mod, "STARS_WAIT_S", 0.05)
+    lst.body = {"format": 1, "packs": [pack("duckdb", "DuckDB", github="duckdb/duckdb")]}
+    out = await asyncio.wait_for(mod.listing(), 2)
+    assert (out["available"], _stars_of(out)) == (True, {"duckdb": None})
+    assert mod.STARS_WAIT_S < mod.ASK_S
+    # the page that comes next does not start a second round while the first still waits
+    task = mod._stars.task
+    await asyncio.wait_for(mod.listing(), 2)
+    assert mod._stars.task is task and not task.done()
+
+
+async def test_a_project_github_does_not_know_or_an_answer_of_another_shape_is_no_count(hub):
+    hub.lst.body = {"format": 1, "packs": [pack(f"p{i}", f"P{i}", github=f"owner/p{i}") for i in range(8)] + [pack("duckdb", "DuckDB", github="duckdb/duckdb")]}
+    hub.stars.update({
+        "owner/p1": -404, "owner/p2": -301, "owner/p3": b"not json", "owner/p4": b"[1, 2]",
+        "owner/p5": json.dumps({"stargazers_count": "many"}).encode(), "owner/p6": json.dumps({"stargazers_count": -1}).encode(),
+        "owner/p7": json.dumps({"stargazers_count": True}).encode(),
+    })
+    await mod.listing()
+    await _settled()
+    out = await mod.listing()
+    # the round goes on past each of them: the last project still gets its count
+    assert _stars_of(out) == {"duckdb": 38210, **{f"p{i}": None for i in range(8)}}
+    assert len(hub.asked) == 9
+
+
+async def test_a_project_name_that_is_not_one_is_never_asked_for(hub):
+    bad = ["duckdb", "duckdb/duckdb/extra", "../../users", "owner/..", "owner/.", "owner/na me", "https://github.com/duckdb/duckdb", "a/b?x=1", "a/b#c", 7, None, ["a/b"], "o" * 40 + "/x", "-o/x"]
+    hub.lst.body = {"format": 1, "packs": [pack(f"p{i}", f"P{i}", github=g) for i, g in enumerate(bad)] + [pack("two", "Two", github="DuckDB/DuckDB"), pack("one", "One", github="duckdb/duckdb")]}
+    out = await mod.listing()
+    by_id = {p["id"]: p for p in out["packs"]}
+    assert [by_id[f"p{i}"]["github"] for i in range(len(bad))] == [""] * len(bad)
+    # one project written two ways is asked once, and both programs get its count
+    assert hub.asked == ["duckdb/duckdb"]
+    assert (by_id["one"]["stars"], by_id["two"]["stars"]) == (38210, 38210)
+
+
+async def test_one_round_asks_for_forty_projects_at_most(hub, clock):
+    hub.lst.body = {"format": 1, "packs": [pack(f"p{i:02}", f"P{i:02}", github=f"owner/p{i:02}") for i in range(45)]}
+    hub.stars.update({f"owner/p{i:02}": i for i in range(45)})
+    await mod.listing()
+    await _settled()
+    assert len(hub.asked) == mod.STARS_MAX
+    # the rest come with the next page that is opened
+    await mod.listing()
+    await _settled()
+    assert len(hub.asked) == 45
+    assert _stars_of(await mod.listing()) == {f"p{i:02}": i for i in range(45)}
+
+
+async def test_a_list_that_is_turned_off_or_not_reached_asks_github_nothing(hub, monkeypatch):
+    hub.lst.fail = httpx.ConnectError("no route")
+    assert (await mod.listing())["available"] is False
+    monkeypatch.setattr(settings, "community_packs_url", "")
+    assert (await mod.listing())["available"] is False
+    assert hub.asked == []
+

@@ -112,8 +112,10 @@ pre { font-family: var(--mono); }
 .o1-nav .brand:hover { text-decoration: none; }
 .o1-nav .brand svg { width: 40px; height: 22px; }
 .o1-nav .wordmark { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; color: var(--o1-ink); }
-.o1-nav-links { display: flex; gap: 4px; }
-.o1-nav-links a { padding: 8px 12px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--o1-ink-2); }
+/* The logo and the buttons at the end keep their width. Links that do not fit scroll inside the bar, not the page. */
+.o1-nav .brand, .o1-nav-end { flex: none; }
+.o1-nav-links { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: 0 -4px; } /* the room is for the focus ring */
+.o1-nav-links a { flex: none; padding: 8px 12px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--o1-ink-2); }
 .o1-nav-links a:hover, .o1-nav-links a.on { color: var(--o1-ink); background: var(--o1-bg-soft); text-decoration: none; }
 .o1-nav a:focus-visible, .o1-nav button:focus-visible { outline: 2px solid var(--o1-primary); outline-offset: 2px; box-shadow: none; }
 .o1-nav-end { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
@@ -136,17 +138,17 @@ pre { font-family: var(--mono); }
 }
 .o1-account-menu a:hover, .o1-account-menu button:hover:not(:disabled) { background: var(--o1-bg-soft); text-decoration: none; }
 [dir='rtl'] .o1-account-menu { right: auto; left: 0; }
-@media (max-width: 760px) {
+/* Below 960 px the open edition's six links, the Upgrade button and the account button need the logo's word gone. */
+@media (max-width: 960px) {
   .o1-nav { gap: 8px; padding: 0 12px; }
   .o1-nav .wordmark { display: none; }
   .o1-nav-links a { padding: 8px 10px; }
 }
 @media (max-width: 480px) {
-  /* A phone: the logo goes home, and links that still do not fit scroll inside the menu, not the page. */
-  .o1-nav-links { min-width: 0; gap: 0; overflow-x: auto; scrollbar-width: none; }
-  .o1-nav-links a { flex: none; padding: 8px 6px; }
+  /* A phone: the logo goes home, and the links are closer together. */
+  .o1-nav-links { gap: 0; }
+  .o1-nav-links a { padding: 8px 6px; }
   .o1-nav-links a[href='/'] { display: none; }
-  .o1-nav .brand, .o1-nav-end { flex: none; }
 }
 
 /* 4. O1 parts: buttons, boxes, chips, meters (Home and Plan) */
@@ -295,14 +297,61 @@ a.o1-btn:hover { text-decoration: none; }
 .pr-pick .pr-row-main small { color: var(--o1-ink-2); font-size: 13px; }
 .pr-pick input:disabled { cursor: default; }
 /* Community (/community): programs other people made. The box on top says nobody at ScrutifAI checked them, and is
-   always there. A row is what the list says about a program, then its button. The lines of the PC that installs one
-   show in that program's row. A program that was taken off the list and is still on this PC is a red row. */
+   always there. Under it: the search, the order and the filters in one line, a button for each category, then the
+   programs as boxes side by side, each with the stars of its own project on GitHub in its top corner. A box is what the list says about a program, then its button. The lines of the PC
+   that installs one show in that program's box. A program that was taken off the list and is still on this PC is a
+   red row. */
 .pr-card.cm-notice { gap: 8px; background: var(--o1-beta-soft); border-color: #f7c77a; }
 .cm-notice p { margin: 0; color: var(--o1-ink); font-weight: 500; }
 .cm-notice a { align-self: flex-start; }
-.pr-list.cm-list li { align-items: flex-start; }
-.cm-list .pr-row-main { gap: 2px; }
-.cm-list .pr-row-main small { overflow-wrap: anywhere; }
+.cm-board { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.cm-board > p { margin: 0; }
+.cm-board > button { align-self: flex-start; }
+.cm-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.cm-tools input[type='search'] { flex: 1 1 260px; width: auto; min-width: 0; margin: 0; background-color: #fff; }
+.cm-sort { display: flex; align-items: center; gap: 8px; color: var(--o1-ink-2); font-size: 14px; white-space: nowrap; }
+.cm-sort select { width: auto; margin: 0; background-color: #fff; }
+.cm-only { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.cm-only > span { color: var(--o1-ink-2); font-size: 14px; white-space: nowrap; }
+.cm-check { display: flex; align-items: center; gap: 8px; color: var(--o1-ink); font-size: 14px; white-space: nowrap; cursor: pointer; }
+.cm-check input { margin: 0; }
+.cm-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.cm-chips button { display: inline-flex; align-items: center; gap: 6px; height: 32px; margin: 0; padding: 0 12px; border: 1px solid var(--o1-line); border-radius: 999px; background: #fff; color: var(--o1-ink); font-size: 14px; font-weight: 500; box-shadow: none; }
+.cm-chips button span { color: var(--o1-muted); font-weight: 400; }
+.cm-chips button:hover:not(:disabled) { background: var(--o1-bg-soft); border-color: var(--o1-line-strong); }
+.cm-chips button:active:not(:disabled) { transform: none; }
+.cm-chips button[aria-pressed='true'], .cm-chips button[aria-pressed='true']:hover:not(:disabled) { background: var(--o1-primary-soft); border-color: var(--o1-primary); color: var(--o1-primary); }
+.cm-chips button[aria-pressed='true'] span { color: inherit; }
+.pr-muted.cm-count { font-size: 14px; }
+.cm-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.cm-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 20px; border: 1px solid var(--o1-line); border-radius: 16px; background: #fff; box-shadow: var(--o1-sh-sm); transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.cm-card:hover { border-color: var(--o1-line-strong); box-shadow: var(--o1-sh-md); }
+.cm-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.cm-tile { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; font-size: 20px; line-height: 1; font-weight: 700; }
+.cm-tile[data-tone='0'] { background: #eef3ff; color: #2449b5; }
+.cm-tile[data-tone='1'] { background: #e7f8ef; color: #067647; }
+.cm-tile[data-tone='2'] { background: #fff4e5; color: #b54708; }
+.cm-tile[data-tone='3'] { background: #f4ebff; color: #6941c6; }
+.cm-tile[data-tone='4'] { background: #fdf2fa; color: #c11574; }
+.cm-tile[data-tone='5'] { background: #e6f7f8; color: #0e7090; }
+.cm-title { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.cm-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--o1-ink); font-size: 16px; line-height: 22px; font-weight: 600; }
+.cm-title small { color: var(--o1-muted); font-size: 13px; line-height: 18px; }
+.cm-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-stars { flex: none; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; color: var(--o1-ink-2); font-size: 13px; line-height: 18px; font-weight: 600; }
+.cm-stars b { color: #f79009; font-size: 14px; font-weight: 400; }
+.cm-sum { margin: 0; color: var(--o1-ink-2); font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
+.cm-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.cm-tags span { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 8px; border-radius: 6px; background: var(--o1-bg-soft); color: var(--o1-ink-2); font-size: 12px; line-height: 16px; font-weight: 500; }
+.cm-tags span.ok { background: var(--o1-live-soft); color: var(--o1-live-ink); }
+.cm-tags span.warn { background: var(--o1-beta-soft); color: var(--o1-beta-ink); }
+.cm-facts { display: flex; flex-direction: column; gap: 2px; }
+.cm-facts:empty { display: none; }
+.cm-facts small { color: var(--o1-muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.cm-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 47px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--o1-line); }
+.cm-foot > a { color: var(--o1-muted); font-size: 13px; }
+.cm-foot .cm-side { flex-direction: row; align-items: center; gap: 10px; }
+.cm-foot button { height: 34px; margin: 0; padding: 0 14px; border-radius: 8px; font-size: 14px; }
 .cm-side { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 6px; }
 .cm-side small { color: var(--o1-ink-2); font-size: 13px; }
 .cm-side small.error, .cm-said small.error { color: var(--bad-ink); }
@@ -346,6 +395,19 @@ a.o1-btn:hover { text-decoration: none; }
 .pr-file { color: var(--o1-muted); }
 .pr-link-button { border-radius: 10px; background: var(--o1-primary); box-shadow: var(--o1-sh-sm); }
 .pr-link-button:hover { background: var(--o1-primary-hover); }
+/* More computers (pages/MoreComputers.tsx): the Plans card, the servers' plans next to Startup and Enterprise */
+.mc-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.mc-plan { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--o1-line); border-radius: 12px; }
+.mc-plan p { color: var(--o1-ink-2); }
+/* Startup: the price, and Coming soon right beside it in the price's own size and weight. Then the line that says both can change. */
+.mc-plan p.mc-price { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; color: var(--o1-ink); }
+.mc-price .o1-chip-beta { height: 30px; padding: 0 12px; font-size: inherit; font-weight: inherit; }
+.mc-plan p.mc-note { font-size: 13px; line-height: 18px; }
+.mc-plan .o1-btn { margin-top: auto; }
+.mc-plan > :nth-last-child(2) { margin-bottom: 8px; }
+@media (max-width: 900px) {
+  .mc-plans { grid-template-columns: minmax(0, 1fr); }
+}
 .pr-list button, .pr-list a.pr-small { border-radius: 8px; height: 34px; padding: 0 12px; display: inline-flex; align-items: center; font-size: 14px; }
 .pr-list a.pr-small { border-color: var(--o1-line-strong); background: #fff; box-shadow: var(--o1-sh-sm); }
 .pr-list a.pr-small.pr-watch { background: var(--o1-primary); border-color: var(--o1-primary); color: #fff; }
@@ -411,7 +473,7 @@ div.panel { background: #fff; border: 1px solid var(--o1-line); box-shadow: var(
 .team-nav-menu > nav a { padding: 8px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--o1-ink-2); white-space: nowrap; }
 .team-nav-menu > nav a:hover { color: var(--o1-ink); background: var(--o1-bg-soft); text-decoration: none; }
 /* the team's own buttons need the room before the site's links do: the links move into the menu */
-@media (max-width: 1500px) {
+@media (max-width: 1720px) {
   .team-nav { display: none; }
   .team-nav-menu { display: block; }
 }
@@ -521,6 +583,7 @@ button.team-pin:hover:not(:disabled) { color: var(--o1-ink); }
 .team-gpu-switch i::after { background: #fff; box-shadow: var(--o1-sh-sm); }
 .team-gpu-switch i { background: var(--o1-line-strong); border-color: var(--o1-line-strong); }
 .team-gpu-note { color: #8a5a12; }
+.team-page .team-badge.is-auto { background: #dcf5e7; color: #0b6b3a; }
 .team-page .team-away.is-on { background: var(--o1-lead-soft); border-color: var(--o1-lead-line); color: #8a5a12; }
 .team-page .team-away.is-on:hover:not(:disabled) { background: #fdecc8; border-color: var(--o1-lead-line); }
 .team-away-note { background: var(--o1-lead-soft); border-bottom-color: #f5dfae; color: #8a5a12; }

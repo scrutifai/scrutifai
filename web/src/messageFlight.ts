@@ -188,6 +188,8 @@ export function treeParent(label: string): string | null {
 export interface TreeGeo {
   port: (parent: string, child: string) => Pt | null // bottom centre of the parent (or of the block above the child)
   top: (child: string) => Pt | null // top centre of the child (a sub-Lead: its group box)
+  /** For a child in a lower row: the corner where its line turns down the gap beside the tiles above it. */
+  via?: (child: string) => Pt | null
 }
 
 const same = (p: Pt, q: Pt) => Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 0.5
@@ -197,6 +199,8 @@ export function edgePoly(parent: string, child: string, geo: TreeGeo): Pt[] | nu
   const p = geo.port(parent, child)
   const c = geo.top(child)
   if (!p || !c) return null
+  const v = geo.via?.(child)
+  if (v) return [{ x: p.x, y: p.y }, { x: p.x, y: v.y }, { x: v.x, y: v.y }, { x: v.x, y: c.y }, { x: c.x, y: c.y }]
   const mid = (p.y + c.y) / 2
   return [
     { x: p.x, y: p.y },

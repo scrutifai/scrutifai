@@ -50,6 +50,7 @@ export interface CommunityPack {
   licence: string
   source: string // where its files are downloaded from
   author: string // a GitHub name, '' when the list names none
+  stars: number | null // the stars of the program's own project on GitHub. null: not known, no number is shown
   tested: boolean
   needs: string[] // ids of other programs
   apps: string[]
@@ -68,6 +69,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 // At most `most` characters, counted as the server counts them, so no character is ever cut in half.
 const str = (v: unknown, most: number, otherwise = ''): string => (typeof v === 'string' && v.trim() ? [...v.trim()].slice(0, most).join('') : otherwise)
 const size = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null)
 // A link the page opens must be a plain https address. Anything else gets the address this file knows.
 const link = (v: unknown, otherwise: string): string => (typeof v === 'string' && /^https:\/\/[^\s"'<>]+$/.test(v) ? v : otherwise)
 
@@ -96,6 +98,7 @@ export function listOf(answer: unknown): CommunityList | null {
       licence: str(p.licence, 80),
       source: str(p.source, 120),
       author: typeof p.author === 'string' && PLAIN_AUTHOR.test(p.author) ? p.author : '',
+      stars: count(p.stars),
       tested: p.tested === true,
       needs: (Array.isArray(p.needs) ? p.needs : []).filter((n): n is string => typeof n === 'string' && PLAIN_ID.test(n)).slice(0, LIST_MAX),
       apps: (Array.isArray(p.apps) ? p.apps : []).map((a) => str(a, 60)).filter(Boolean).slice(0, LIST_MAX),
@@ -121,19 +124,74 @@ export async function askList(api: ApiFn): Promise<CommunityList | null> {
   }
 }
 
-/** The programs by category, in the server's order. `query`: only the programs whose name, summary or author has
- *  every word. */
-export function groupsOf(packs: CommunityPack[], query: string): { category: string; packs: CommunityPack[] }[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const out: { category: string; packs: CommunityPack[] }[] = []
+/** The ways the page can order the programs. The labels are English keys for t(). */
+export const SORTS = [
+  { id: 'name', label: 'Name' },
+  { id: 'stars', label: 'Most stars' },
+  { id: 'small', label: 'Smallest first' },
+  { id: 'large', label: 'Largest first' },
+] as const
+export type Sort = (typeof SORTS)[number]['id']
+
+/** What the person chose above the boxes. */
+export interface Choice {
+  query: string // only the programs whose name, summary or author has every word
+  category: string // '' is every category
+  testedOnly: boolean // only the programs whose install was checked ("tested" in the list)
+  installedOnly: boolean // only what this PC has, chosen or installed
+  sort: Sort
+}
+
+export const EVERYTHING: Choice = { query: '', category: '', testedOnly: false, installedOnly: false, sort: 'name' }
+
+/** The categories of the list with how many programs each has, in the server's order. */
+export function categoriesOf(packs: CommunityPack[]): { category: string; count: number }[] {
+  const out: { category: string; count: number }[] = []
   for (const p of packs) {
-    const text = `${p.name} ${p.summary} ${p.author}`.toLowerCase()
-    if (!words.every((w) => text.includes(w))) continue
-    const last = out[out.length - 1]
-    if (last && last.category === p.category) last.packs.push(p)
-    else out.push({ category: p.category, packs: [p] })
+    const have = out.find((c) => c.category === p.category)
+    if (have) have.count += 1
+    else out.push({ category: p.category, count: 1 })
   }
   return out
+}
+
+/** A number of stars as a box shows it: 0 to 999 as it is, then "1.2k", "38.2k", "120k", "1.2M". */
+export function starsText(stars: number): string {
+  const short = (n: number, unit: string) => `${n >= 100 ? Math.round(n) : Math.round(n * 10) / 10}${unit}`
+  if (stars < 1000) return String(stars)
+  return stars < 999_500 ? short(stars / 1000, 'k') : short(stars / 1_000_000, 'M')
+}
+
+/** The programs the page shows as boxes, after the search, the category, the two filters and the order. A program
+ *  whose size was not measured comes last in both orders by size, and one with no star count last by stars. */
+export function shownPacks(packs: CommunityPack[], choice: Choice, status: ProgramsStatus | null): CommunityPack[] {
+  const words = choice.query.toLowerCase().split(/\s+/).filter(Boolean)
+  const out = packs.filter((p) => {
+    if (choice.category && p.category !== choice.category) return false
+    if (choice.testedOnly && !p.tested) return false
+    if (choice.installedOnly) {
+      const have = onPc(p.id, status)
+      if (!have || !(have.installed || have.chosen)) return false
+    }
+    const text = `${p.name} ${p.summary} ${p.author}`.toLowerCase()
+    return words.every((w) => text.includes(w))
+  })
+  const byName = (a: CommunityPack, b: CommunityPack) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.id.localeCompare(b.id)
+  if (choice.sort === 'name') return out.sort(byName)
+  if (choice.sort === 'stars') return out.sort((a, b) => (b.stars ?? -1) - (a.stars ?? -1) || byName(a, b))
+  const sign = choice.sort === 'small' ? 1 : -1
+  return out.sort((a, b) => Number(!a.sizeMb) - Number(!b.sizeMb) || sign * (a.sizeMb - b.sizeMb) || byName(a, b))
+}
+
+export const TONES = 6
+
+/** The square at the top of a program's box: the first letter or digit of its name on one of TONES colours. The
+ *  colour comes from the id, so a program keeps its colour. A program's own logo is never shown. */
+export function tileOf(pack: { id: string; name: string }): { letter: string; tone: number } {
+  const first = [...pack.name].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? '?'
+  let sum = 0
+  for (const c of pack.id) sum = (sum * 31 + c.charCodeAt(0)) % 9973
+  return { letter: first.toUpperCase(), tone: sum % TONES }
 }
 
 /** The names of the programs this one needs: from the community list, else from the PC's own list, else the id. */

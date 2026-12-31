@@ -211,11 +211,13 @@ export interface TeamPayload {
   place: Place
   members: { label: string; tool: string; model: string }[]
   layout?: BigTeam
+  subagents?: true
 }
 
 /** The `start_team` request: one pick (a choice's value) per member, Lead first. Null when there is no task or no
- *  agent to pick. `layout` is the experimental bigger team: it goes with a team on this PC only. */
-export function teamPayload(task: string, picks: string[], choices: AgentChoice[], place: Place, layout?: BigTeam): TeamPayload | null {
+ *  agent to pick. `layout` is the experimental bigger team: it goes with a team on this PC only. `subagents` is the
+ *  form's Subagents switch: sent only when it is on. */
+export function teamPayload(task: string, picks: string[], choices: AgentChoice[], place: Place, layout?: BigTeam, subagents?: boolean): TeamPayload | null {
   const text = task.trim()
   if (!text || !choices.length || !picks.length) return null
   const labels = memberLabels(picks.length - 1)
@@ -227,6 +229,7 @@ export function teamPayload(task: string, picks: string[], choices: AgentChoice[
       return { label, tool: c.tool, model: c.model }
     }),
     ...(layout && place === 'local' ? { layout } : {}),
+    ...(subagents ? { subagents: true as const } : {}),
   }
 }
 

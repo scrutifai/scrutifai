@@ -548,6 +548,7 @@ async def start_again(db: AsyncSession, hub, user_id: uuid.UUID, team: Team) -> 
         team = await db.get(Team, team_id, with_for_update=True, populate_existing=True)
         team.stopped_at = None
         team.away_at = None  # the owner who starts it again is here
+        team.extra_computers = 0
         await db.commit()
         runs = await team_api.members(db, team_id)
         models = list(team.models or [])

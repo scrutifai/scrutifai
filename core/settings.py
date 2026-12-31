@@ -50,9 +50,9 @@ class Settings(BaseSettings):
     # Agent teams (api/routes/teams.py and the team tools of api/routes/mcp.py). On by default (the open edition);
     # hosted production also sets it explicitly (deploy/cloud/install.sh, checked by hosted/production.py).
     teams_enabled: bool = True
-    # The private login window ("Log in to a website" on the team page, api/routes/runs.py). Off until a person has
-    # reviewed its security: no button, the routes refuse, and agents are not told of it.
-    login_window: bool = False
+    # The private login window ("Log in to a website" on the team page, api/routes/runs.py). Beta: the page says
+    # so. Off (SCRUTIFAI_LOGIN_WINDOW=false): no button, the routes refuse, and agents are not told of it.
+    login_window: bool = True
     # Free computers for connected agents (the `external` harness: start_computer, start_team, /v1, team members).
     # The per-user limits are hosted settings (hosted/settings.py).
     external_max_run_minutes: int = Field(0, ge=0)  # the longest one computer may live; 0 = no limit

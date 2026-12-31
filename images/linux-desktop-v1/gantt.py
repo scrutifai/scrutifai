@@ -52,6 +52,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -59,7 +60,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 STATE_NAME = "BOARD.json"
 BOOK_NAME = "BOARD.ods"
@@ -69,6 +70,8 @@ RESULTS = ("passed", "not-met", "not-checked")
 UNO_URL = "uno:socket,host=127.0.0.1,port=2002;urp;StarOffice.ComponentContext"
 ACCEPT = "--accept=socket,host=127.0.0.1,port=2002;urp;StarOffice.ComponentContext"
 DRAW_SECONDS = 38  # the drawing may take this long; an agent's command has about 50 s
+DRAW_LOCK = ".BOARD.draw.lock"
+DRAW_TURN_SECONDS = 120  # a drawing may wait this long for its turn, after the command that asked for it has ended
 
 
 class Fail(Exception):
@@ -167,10 +170,12 @@ def save(folder: str, state: dict) -> None:
 
 
 class Lock:
-    """One gantt command at a time on a board. Without fcntl (Windows) it does nothing."""
+    """One gantt command at a time on a board. Without fcntl (Windows) it does nothing. Drawing has a lock of its own
+    (`name`), so a slow drawing holds up the next drawing and never the record."""
 
-    def __init__(self, folder: str):
-        self.path = os.path.join(folder, ".BOARD.lock")
+    def __init__(self, folder: str, name: str = ".BOARD.lock", wait: float = 10.0):
+        self.path = os.path.join(folder, name)
+        self.wait = wait
         self.file = None
 
     def __enter__(self):
@@ -180,7 +185,7 @@ class Lock:
             return self
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         self.file = open(self.path, "w")
-        for _ in range(100):
+        for _ in range(int(self.wait * 10)):
             try:
                 fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
@@ -386,7 +391,7 @@ class Run:
                 if self.rounds and not self.rounds[-1]["end"]:
                     self.rounds[-1]["owner"] += f", {new}"
             self.owner = new
-            if self.round == 0:
+            if self.round == 0 or self.rounds[-1]["end"]:  # the second: dropped, and now back in the plan
                 self._new_round(t)
             self.first_start = self.first_start or t
             self.state = "working"
@@ -598,8 +603,10 @@ def apply_plan(state: dict | None, plan: dict, now: datetime) -> tuple[dict, lis
         if run.state == "dropped":
             add_event(state, "restore", now, task=t["id"])
             changes.append(f"{t['id']} back in the plan")
-        # A new owner in the plan file moves a task that is in work. A move made by a command stays as it is.
-        if t["owner"] != old["owner"] and t["owner"] != run.owner and run.state in ("working", "blocked"):
+        # A new owner in the plan file moves a task that is in work. A move made by a command stays as it is. A task
+        # that was blocked before it ever started only gets its new owner: its inputs may not be checked yet.
+        if (t["owner"] != old["owner"] and t["owner"] != run.owner and run.state in ("working", "blocked")
+                and run.first_start is not None):
             add_event(state, "start", now, task=t["id"], owner=t["owner"], text="by the new plan")
             said.append(f"{t['id']} moved from {run.owner} to {t['owner']} at {clock(now)}: {run.owner}'s time is kept.")
         if old.get("est_min") != t["est_min"]:
@@ -663,7 +670,14 @@ def act(state: dict, kind: str, tid: str, text: str, now: datetime, at: str | No
         if run.state == "checked":
             raise Fail(f"{tid} is checked. To open it again: gantt back {tid} \"why\"")
         if run.first_start is None:
-            open_needs = [f"{n} ({runs[n].state})" for n in task["needs"] if runs[n].state != "checked"]
+            # The inputs must have been checked by the time of the start, which --at can put in the past.
+            then = replay({**state, "events": [ev for ev in state["events"] if parse_t(ev["t"]) <= t]})
+            missing = [n for n in task["needs"] if then[n].state != "checked"]
+            if missing and all(runs[n].state == "checked" for n in missing):
+                raise Fail(f"{tid} cannot start at {clock(t)}: it needs "
+                           + ", ".join(f"{n} (checked at {clock(runs[n].checked_at)})" for n in missing)
+                           + ". Give --at the time its worker got the task, after that check, or leave --at out")
+            open_needs = [f"{n} ({runs[n].state})" for n in missing]
             if open_needs:
                 raise Fail(f"{tid} cannot start: it needs {', '.join(open_needs)}, not checked yet. Check that first, or "
                            f"take it out of {tid}'s needs in the plan file and run gantt plan")
@@ -738,8 +752,9 @@ def _not_working(tid: str, run: Run, verb: str) -> str:
     return f"{tid} is already checked. To open it again: gantt back {tid} \"why\""
 
 
-def set_req(state: dict, rid: str, result: str, text: str, now: datetime) -> tuple[dict, list[str]]:
+def set_req(state: dict, rid: str, result: str, text: str, now: datetime, at: str | None = None) -> tuple[dict, list[str]]:
     state = json.loads(json.dumps(state))
+    t = at_time(at, now)
     result = result.lower().replace("_", "-").replace(" ", "-")
     if result == "notmet":
         result = "not-met"
@@ -756,8 +771,12 @@ def set_req(state: dict, rid: str, result: str, text: str, now: datetime) -> tup
     text = " ".join((text or "").split())[:600]
     if result != "passed" and not text:
         raise Fail(f"say why {r['id']} is {result}: gantt req {r['id']} {result} \"what is missing\"")
+    last = max((ev["t"] for ev in state["events"] if ev["k"] == "req" and ev.get("req") == r["id"]), default=None)
+    if last and t < parse_t(last):
+        raise Fail(f"{r['id']}'s last result was at {clock(parse_t(last))}, so --at {clock(t)} is before it. "
+                   "Give a later time, or leave --at out")
     r["result"], r["note"] = result, text
-    add_event(state, "req", now, req=r["id"], text=f"{result}" + (f": {text}" if text else ""))
+    add_event(state, "req", t, req=r["id"], text=f"{result}" + (f": {text}" if text else ""))
     open_ids = [x["id"] for x in state["requirements"] if x.get("state") != "replaced" and x["result"] == "open"]
     said = [f"{r['id']} is {result}." + (f" Still open: {', '.join(open_ids)}." if open_ids else " Every requirement has a result.")]
     return state, said
@@ -1034,7 +1053,7 @@ def sheet_gantt(state: dict, runs: dict[str, Run], now: datetime, final: bool, m
     sh.merges.append((key_row, 1, base - 1))
 
     # Two header rows: the day, and the clock time at round moments.
-    label_every = next(n for n in (5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880) if n >= 4 * step)
+    label_every = next(n for n in (5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 5760) if n >= 4 * step)
     head = r
     sh.freeze = (base, head + 2)
     sh.line(head + 1, ["ID", "Task", "State", "Round", "Est.", "Min"], ["head", "head", "headc", "headc", "headc", "headc"])
@@ -1234,7 +1253,7 @@ def sheet_summary(state: dict, runs: dict[str, Run], now: datetime) -> Sheet:
     sh.put(r, 0, "Was it met", "label")
     sh.wide(r, ", ".join(parts) + ".", "wrap", first=1)
     r += 1
-    back = sum(1 for x in runs.values() if x.round > 1)
+    back = sum(1 for x in runs.values() if any(rd["result"] == "sent back" for rd in x.rounds))
     moved = sum(1 for x in runs.values() if len(x.owners) > 1)
     blocked = sum(1 for x in runs.values() if any(s["kind"] == "blocked" for s in x.segs))
     extra = [f"{k} {w}" for k, w in ((back, "sent back at least once"), (moved, "moved to another worker"), (blocked, "blocked for a time")) if k]
@@ -1262,7 +1281,8 @@ def sheet_summary(state: dict, runs: dict[str, Run], now: datetime) -> Sheet:
     people: dict[str, dict] = {}
     for t in state["tasks"]:
         run = runs[t["id"]]
-        for name in (run.owners or [run.owner]):
+        # Everyone with time on the task, also a worker it was only blocked under before another one started it.
+        for name in (list(dict.fromkeys(s["owner"] for s in run.segs)) or [run.owner]):
             p = people.setdefault(name, {"tasks": [], "checked": 0, "open": 0, "work": 0, "back": 0, "blocked": 0})
             p["tasks"].append(t["id"])
         last_owner = run.owner
@@ -1276,7 +1296,8 @@ def sheet_summary(state: dict, runs: dict[str, Run], now: datetime) -> Sheet:
             people[name]["work"] += mins
         for rd in run.rounds:
             if rd["result"] == "sent back":
-                people[rd["owner"].split(", ")[-1]]["back"] += 1
+                worker = next(s["owner"] for s in reversed(run.segs) if s["kind"] == "work" and s["round"] == rd["n"])
+                people[worker]["back"] += 1
         for s in run.segs:
             if s["kind"] == "blocked":
                 people[s["owner"]]["blocked"] += max(0, minutes(s["a"], s["b"] or now))
@@ -1579,9 +1600,29 @@ def _window_file(folder: str) -> str:
     raise Fail("no folder on this computer can be written to for the board's window. The record is saved")
 
 
+class DrawLimit:
+    """The time one drawing may take, counted from the moment it has its turn. After it, the alarm ends this process,
+    also while it waits for a LibreOffice that does not answer, and the next drawing gets its turn."""
+
+    def __enter__(self):
+        if hasattr(signal, "alarm"):
+            signal.alarm(DRAW_SECONDS)
+
+    def __exit__(self, *exc):
+        if hasattr(signal, "alarm"):
+            signal.alarm(0)
+
+
 def draw_live(folder: str, show: bool, wait: float = 30.0) -> str:
     """Draw the board in LibreOffice and write BOARD.ods. In place when its window is open, so nothing is opened again
     and the front window stays in front. With show, its window is opened when it is closed. Returns a line to say."""
+    with Lock(folder, DRAW_LOCK, DRAW_TURN_SECONDS), DrawLimit():
+        return _draw_live(folder, show, wait)
+
+
+def _draw_live(folder: str, show: bool, wait: float) -> str:
+    """draw_live, with the drawing lock held. The state is read here, under the lock: of two commands at the same
+    moment, the one that draws last then draws the newest record."""
     state = load(folder)
     if state is None:
         raise Fail(f"there is no board in {folder}")
@@ -1623,8 +1664,10 @@ def draw_live(folder: str, show: bool, wait: float = 30.0) -> str:
 
 
 def redraw(folder: str, show: bool) -> str:
-    """Draw the live board in a child process with a time limit, so that a LibreOffice that does not answer (a dialog
-    is open, it is still starting) cannot hold the command. The record is already saved when this runs."""
+    """Draw the live board in a child process and wait for it, but not longer than DRAW_SECONDS, so that a LibreOffice
+    that does not answer (a dialog is open, it is still starting) or another drawing cannot hold the command. The child
+    is not killed then: it may be waiting for its turn, and it has its own limits (Lock, DrawLimit). The record is
+    already saved when this runs."""
     if os.environ.get("GANTT_NO_DRAW"):
         return ""
     try:
@@ -1632,15 +1675,17 @@ def redraw(folder: str, show: bool) -> str:
     except ImportError:
         return "No live board here (LibreOffice's Python bridge is missing). The record is saved; gantt export still works."
     cmd = [sys.executable, os.path.abspath(__file__), "--dir", folder, "_draw"] + (["--show"] if show else [])
+    child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             start_new_session=True)
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=DRAW_SECONDS)
+        out, err = child.communicate(timeout=DRAW_SECONDS)
     except subprocess.TimeoutExpired:
-        return ("Recorded. The board on screen was not drawn again: LibreOffice did not answer (is a dialog open in "
-                "it?). The next gantt command draws it, or run: gantt open")
-    if done.returncode != 0:
-        why = (done.stderr.strip().splitlines() or ["no reason given"])[-1]
+        return ("Recorded. The board on screen is not drawn yet: another drawing is still running, or LibreOffice does "
+                "not answer (is a dialog open in it?). Look again in a minute. If it is still old: gantt open")
+    if child.returncode != 0:
+        why = (err.strip().splitlines() or ["LibreOffice did not answer in time"])[-1]
         return f"Recorded. The board on screen was not drawn again ({why[:160]}). To try again: gantt open"
-    return done.stdout.strip()
+    return out.strip()
 
 
 # -- a sample, for a person who opens the program with no board ------------------------------------------------------
@@ -1854,7 +1899,7 @@ def run(argv: list[str]) -> int:
                 said = [f"Noted at {clock(at_time(at, now))} UTC."]
             show = False
         elif args.cmd == "req":
-            state, said = set_req(need_board(folder), args.req, args.result, text, now)
+            state, said = set_req(need_board(folder), args.req, args.result, text, now, at)
             show = False
         else:
             state, said = act(need_board(folder), args.cmd, args.task, text, now, at, owner)

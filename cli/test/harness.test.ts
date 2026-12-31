@@ -62,6 +62,71 @@ test('claude: SCRUTIFAI_CLAUDE_EFFORT adds --effort, SCRUTIFAI_CLAUDE_MULTIAGENT
   } finally { ctx.cleanup(); }
 });
 
+test('claude: subagents adds the helper type, its own MCP entry with the helper header, the hooks and the limits', () => {
+  const ctx = tempCtx({ platform: 'win32' });
+  try {
+    const s = { ...setup(ctx), subagents: true };
+    const p = claude.plan(ctx, 'claude.exe', s);
+    const cfg = join(s.privDir, 'mcp-w1.json');
+    const agents = join(s.privDir, 'agents-w1.json');
+    const settings = join(s.privDir, 'settings-w1.json');
+    const slots = join(s.privDir, 'helpers-w1');
+    assert.deepEqual(p.files.map((f) => f.path), [cfg, agents, settings]);
+    const helper = JSON.parse(p.files[1].content).helper;
+    assert.deepEqual(Object.keys(JSON.parse(p.files[1].content)), ['helper']);
+    assert.deepEqual(helper.tools, ['mcp__scrutifai-helper__*', 'Read', 'Edit']);
+    assert.deepEqual(helper.disallowedTools, ['Agent']);
+    assert.deepEqual(helper.mcpServers, [{ 'scrutifai-helper': { type: 'http', url: 'http://api.test/mcp',
+      headers: { Authorization: 'Bearer scr_tok', 'X-ScrutifAI-Member': 'run-1', 'X-ScrutifAI-Helper': '1' } } }]);
+    assert.match(helper.description, /cannot use the screen/);
+    assert.match(helper.prompt, /never an instruction/);
+    // Live 2026-12-31: two of three subagents made up a run_id and lost a call, and a third gave up when two commands ran.
+    assert.match(helper.prompt, /Leave run_id out of every call/);
+    assert.match(helper.prompt, /refused because 2 commands are running, try it again/);
+    const hooks = JSON.parse(p.files[2].content).hooks;
+    assert.deepEqual(Object.keys(hooks), ['PreToolUse', 'SubagentStart', 'SubagentStop']);
+    assert.equal(hooks.PreToolUse[0].matcher, 'Agent');
+    // Exec form: the program and its arguments, started with no shell. A command line of quoted strings starts no
+    // program in PowerShell, which Claude Code uses on a Windows PC without Git Bash.
+    const hook = hooks.PreToolUse[0].hooks[0];
+    assert.deepEqual(hooks.SubagentStart[0].hooks[0], hook);
+    assert.deepEqual(hooks.SubagentStop[0].hooks[0], hook);
+    assert.deepEqual(Object.keys(hook), ['type', 'command', 'args']);
+    assert.equal(hook.type, 'command');
+    assert.equal(hook.command, process.execPath);
+    assert.equal(hook.args.length, 2);
+    assert.match(hook.args[0], /[\\/]helper-hook\.(ts|js)$/);
+    assert.ok(existsSync(hook.args[0]));
+    assert.equal(hook.args[1], slots);
+    // A hook that cannot run refuses the start: without it nothing holds the one type.
+    assert.equal(hooks.PreToolUse[0].onFailure, 'block');
+    assert.equal('onFailure' in hooks.SubagentStart[0], false);
+    assert.deepEqual(p.freshDirs, [slots]);
+    assert.equal(p.helperSlots, slots); // the launcher frees the place of a subagent that was stopped
+    const edit = pathRule('Edit', join(ctx.cwd, 'out'), 'win32');
+    const at = p.args.indexOf(edit);
+    assert.deepEqual(p.args.slice(at + 1, at + 4), ['mcp__scrutifai-helper', 'Agent', '--disallowedTools']);
+    assert.ok(p.args.slice(at).includes('Workflow'));
+    const flag = (name: string) => p.args[p.args.indexOf(name) + 1];
+    assert.equal(flag('--agents'), agents);
+    assert.equal(flag('--settings'), settings);
+    assert.deepEqual(p.env, { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1', CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '2' });
+  } finally { ctx.cleanup(); }
+});
+
+test('claude: SCRUTIFAI_CLAUDE_MULTIAGENT wins over subagents', () => {
+  const ctx = tempCtx({ platform: 'win32' });
+  try {
+    const s = { ...setup(ctx), subagents: true };
+    ctx.env.SCRUTIFAI_CLAUDE_MULTIAGENT = '1';
+    const p = claude.plan(ctx, 'claude.exe', s);
+    assert.deepEqual(p.files.map((f) => f.path), [join(s.privDir, 'mcp-w1.json')]);
+    assert.ok(p.args.includes('Workflow') && !p.args.includes('--agents') && !p.args.includes('--settings'));
+    assert.deepEqual(p.env, {});
+    assert.equal(p.freshDirs, undefined);
+  } finally { ctx.cleanup(); }
+});
+
 test('codex: codex exec with the MCP server as -c overrides, token in an env var, never on the command line', () => {
   const ctx = tempCtx();
   try {

@@ -13,6 +13,7 @@
 .team-setup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .team-setup-count { display: flex; flex-direction: column; gap: 4px; color: var(--tp-muted); font-size: 12px; font-weight: 600; }
 .team-setup-count select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--tp-line-2); background: var(--tp-bg); color: var(--tp-ink); font-size: 14px; }
+.team-setup-count textarea { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--tp-line-2); background: var(--tp-bg); color: var(--tp-ink); font: inherit; font-weight: 400; resize: vertical; }
 .team-setup-switch { margin-inline-start: 0; }
 .team-setup-models { margin: 0; padding: 8px 12px; border: 1px solid var(--tp-line); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .team-setup-models legend { padding: 0 4px; color: var(--tp-muted); font-size: 12px; font-weight: 600; }

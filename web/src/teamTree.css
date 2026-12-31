@@ -55,7 +55,7 @@
 .is-few .team-overview-top { width: 100%; }
 .is-few .team-overview-top > .team-tree-tile { align-self: center; width: 45%; }
 .is-few .team-overview-top > .team-tree-row { grid-template-columns: repeat(auto-fit, 45%); justify-content: center; gap: 12px; }
-.is-few .team-overview-top > .team-tree-row[data-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.is-few .team-overview-top > .team-tree-row:not([data-count='1'], [data-count='2']) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 /* the experimental third level: a sub-Lead's group Leads side by side, each over its own workers, one under the other */
 .team-tree-subs { display: grid; gap: 6px; align-items: start; margin-top: max(32px, calc(48px * var(--tz, 1))); }
 .team-tree-subgroup { padding: 4px 4px 4px 8px; gap: 4px; background: var(--tp-bg); }

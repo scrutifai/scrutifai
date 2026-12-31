@@ -36,6 +36,7 @@ export const SAY = {
   task: 'Write what the team should do first.',
   members: 'Choose an agent for the Lead first.',
   layout: 'That team shape cannot be used. Choose the numbers in the form again.',
+  subagents: 'subagents is true or false',
 };
 
 /** The keys of a team's shape (api/teams.py LAYOUT_KEYS and DEEP_KEYS), each a whole number from 0 to 3. */
@@ -126,6 +127,7 @@ export function checkPayload(payload: Record<string, unknown>): void {
   }
   if (has(payload, 'task') && typeof payload.task !== 'string') throw new Error(SAY.task);
   layoutOf(payload.layout);
+  if (has(payload, 'subagents') && typeof payload.subagents !== 'boolean') throw new Error(SAY.subagents);
   if (has(payload, 'members')) {
     if (!Array.isArray(payload.members)) throw new Error(SAY.members);
     for (const m of payload.members) {

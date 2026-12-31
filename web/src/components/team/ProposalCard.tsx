@@ -47,7 +47,7 @@ export default function ProposalCard({
       <header>
         <ProposalTitle p={p} />
         {replaced && <span className="team-badge">{t('Replaced')}</span>}
-        {p.auto && p.status === 'accepted' && <span className="team-badge is-auto">{t('Started by your set-up')}</span>}
+        {p.auto && p.status === 'accepted' && <span className="team-badge is-auto">{p.added ? t('You added these') : t('Started by your set-up')}</span>}
       </header>
       {p.note && <p className="team-proposal-note">{p.note}</p>}
       <ol>

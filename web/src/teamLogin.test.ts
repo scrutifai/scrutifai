@@ -43,6 +43,13 @@ test('the button is there only when the server says so', () => {
   assert.match(card, /const login = onLogin && big \? loginStep\(m, loginPressed\) : 'off'/)
 })
 
+test('the window says it is a beta where it asks for the address and where the owner signs in', () => {
+  const src = read('./components/team/LoginWindow.tsx')
+  assert.match(src, /'Beta: under development'/)
+  assert.match(src, /Private window: \{site\}'[^\n]*\n\s*<Beta \/>/)
+  assert.match(src, /<Beta \/>[^\n]*\n\s*<label htmlFor="team-login-url">/)
+})
+
 const STRINGS = [...read('./components/team/LoginWindow.tsx').matchAll(/\bt\('((?:[^'\\]|\\.)*)'/g)].map(([, k]) => k)
 
 for (const lang of ['ar-PS', 'ar-SD', 'so', 'tr', 'ur']) {

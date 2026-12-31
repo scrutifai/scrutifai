@@ -13,6 +13,7 @@ import {
   type TeamMember,
 } from '../../team'
 import { GpuBadge } from './GpuSwitch'
+import HelperSquares from './HelperSquares'
 import LoginBar, { LoginButton } from './LoginWindow'
 import PasswordBar, { PasswordButton } from './PasswordPause'
 import type { ScreenProps } from './source'
@@ -255,6 +256,7 @@ export default function ScreenCard({
       )}
       <div className="team-card-screen">
         {recording ?? (Screen ? <Screen {...props} /> : <LiveView key={props.path} {...props} />)}
+        {live && <HelperSquares helpers={m.helpers} />}
         {overlay}
       </div>
       {!big && (

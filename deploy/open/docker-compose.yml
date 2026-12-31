@@ -40,8 +40,8 @@ x-app-env: &app-env
   # A stopped team's kept files (each computer's home folder and the shared folder) are removed this many days after
   # the team's last stop. Its chat, recordings and saved files stay. 0 keeps the files until the team is deleted.
   SCRUTIFAI_KEEP_DAYS: ${SCRUTIFAI_KEEP_DAYS:-14}
-  # Off: the private login window has not had its security review yet.
-  SCRUTIFAI_LOGIN_WINDOW: ${SCRUTIFAI_LOGIN_WINDOW:-false}
+  # The private login window, a beta. A line SCRUTIFAI_LOGIN_WINDOW=false in the .env file switches it off.
+  SCRUTIFAI_LOGIN_WINDOW: ${SCRUTIFAI_LOGIN_WINDOW:-true}
 
 services:
   postgres:

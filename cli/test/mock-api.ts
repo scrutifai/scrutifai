@@ -15,6 +15,7 @@ export interface MockTeam {
   proposal: unknown; seats: { used: number; max: number };
   layout_text?: string | null; setup?: { auto_start: boolean; models: string[] | null };
   layout?: Record<string, unknown> | null;
+  subagents?: boolean;
 }
 export interface MockReq { method: string; path: string; auth: string | undefined; body: any; contentType: string | undefined }
 
@@ -152,6 +153,7 @@ export async function startMockApi(webUrl = 'http://web.test'): Promise<MockApi>
         watch_url: `${webUrl}/teams/${id}`, url: `${webUrl}/teams/${id}`, task: parsed.task ?? null,
         models: parsed.models ?? [], members, messages: [], pins: [], proposal: null,
         seats: { used: members.length, max: 4 },
+        ...(parsed.subagents === true ? { subagents: true } : {}),
         ...(parsed.layout ? { layout: parsed.layout, layout_text: `${parsed.layout.sub_leads} sub-Leads (layout)`,
           setup: { auto_start: parsed.auto_start ?? true, models: null } } : {}) };
       state.teams.set(id, team);

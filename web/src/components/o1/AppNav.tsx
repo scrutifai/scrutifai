@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import addon from '../../addon'
 import type { Me } from '../../api'
 import { t } from '../../i18n'
-import { navItems } from '../../lib/coreNav.ts'
+import { navItems, upgradeTo } from '../../lib/coreNav.ts'
 import { OPEN_EDITION } from '../../addon/open.ts'
 import { openOnThisPc } from '../../connect.ts'
 import type { NavItem } from '../../addon/types.ts'
@@ -12,6 +12,7 @@ import LanguagePicker from '../LanguagePicker'
 
 // The app bar of every page (visual direction O1 "Clear desk", RECOMMENDATION.md 2.5): logo, the core pages and the
 // add-on's (lib/coreNav.ts), and the round account button on the right. The add-on's menu entries go in that button's menu.
+// Next to the account button is the filled Upgrade button, when the add-on names where it leads (lib/coreNav.ts upgradeTo).
 
 function isOn(path: string, to: string): boolean {
   return to === '/' ? path === '/' : path === to || path.startsWith(`${to}/`)
@@ -32,6 +33,7 @@ export function AppNav({
   signOut: () => void
   languages?: boolean // a signed-out visitor gets the language switch next to Sign in (App.tsx: /authorize, /device, 404)
 }) {
+  const upgrade = upgradeTo(addon, path, email !== '')
   return (
     <header className="o1-nav">
       {brand}
@@ -46,6 +48,11 @@ export function AppNav({
         })}
       </nav>
       <div className="o1-nav-end">
+        {upgrade && (
+          <a href={upgrade} className="o1-btn o1-btn-primary o1-btn-sm o1-nav-upgrade" data-track="Upgrade">
+            {t('Upgrade')}
+          </a>
+        )}
         {email ? (
           <AccountButton email={email} menu={addon.menu(me)} signOut={signOut} on={path === '/account'} />
         ) : (

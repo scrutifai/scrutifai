@@ -407,3 +407,17 @@ async def test_start_waits_for_running_and_stop_waits_for_outputs(client, db, hu
     assert not res.get("isError"), res
     text = text_of(res)
     assert "status: rating_pending" in text and "No outputs." in text
+
+
+def test_every_listed_tool_has_labels():
+    """Agent tools and their directories ask for a title and the read-only and destructive hints on every tool."""
+    from api.routes import mcp
+
+    listed = [*mcp.TOOLS, *mcp.TEAM_TOOLS, mcp.PROPOSE_TOOL, mcp.DELIVER_TOOL, mcp.START_TEAM_TOOL, mcp.START_AGAIN_TOOL]
+    assert mcp.DESKTOP_TOOLS and {t["name"] for t in listed} == set(mcp.LABELS)
+    for t in mcp._labelled(listed):
+        hints = t["annotations"]
+        assert t["title"] == hints["title"] and not (hints["readOnlyHint"] and hints["destructiveHint"])
+    by_name = {t["name"]: t["annotations"] for t in mcp._labelled(listed)}
+    assert by_name["screenshot"]["readOnlyHint"] and by_name["run_command"]["destructiveHint"]
+    assert "annotations" not in mcp.TOOLS[0]  # the lists themselves are not changed

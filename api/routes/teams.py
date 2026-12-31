@@ -19,6 +19,7 @@ Start workers must be a person's press. The owner's #team post takes no token ei
   (api/team_autostart.py). Like accept, never a token: agents hold the owner's token and must not widen their team.
 - `PUT /teams/{id}/away` the owner's Stepping away and I'm back (`{"away": true}`, api.teams.set_away). Never a token:
   an agent must not decide that the owner's answers are not needed.
+- `PUT /teams/{id}/subagents` the owner's Subagents switch (`{"on": true}`, api.teams.set_subagents). Never a token.
 - `POST /teams/{id}/agents` (token) the launcher's report on a member's agent.
 - `GET /teams/{id}/files`, `GET /teams/{id}/files/download` the Files panel.
 - `GET /teams/{id}/results` the team's results (the Lead's `deliver`, else /home/agent/team/final), `GET
@@ -72,6 +73,7 @@ class TeamIn(pydantic.BaseModel):
     # The GitHub repositories each computer of the team gets, ["owner/name", ...], at most 5 (the open edition):
     # checked by api.github.clean_repos, in plain words
     repos: typing.Any = None
+    subagents: pydantic.StrictBool = False  # the owner's Subagents switch (api.teams.set_subagents)
 
 
 class SetupIn(pydantic.BaseModel):
@@ -79,8 +81,17 @@ class SetupIn(pydantic.BaseModel):
     auto_start: pydantic.StrictBool
 
 
+class AddIn(pydantic.BaseModel):
+    count: pydantic.StrictInt = pydantic.Field(ge=1, le=team_api.LEAD_WORKERS_MAX + team_api.GROUP_MAX)
+    note: str | None = pydantic.Field(default=None, max_length=team_api.ADD_NOTE_MAX)  # what they are for
+
+
 class AwayIn(pydantic.BaseModel):
     away: pydantic.StrictBool
+
+
+class SubagentsIn(pydantic.BaseModel):
+    on: pydantic.StrictBool
 
 
 class TeamPostIn(pydantic.BaseModel):
@@ -105,12 +116,19 @@ class LinkIn(pydantic.BaseModel):
     scope: str | None = pydantic.Field(default=None, max_length=1000)  # a zip: all | results | <label>[/<folder>]
 
 
+class HelperIn(pydantic.BaseModel):
+    n: int = pydantic.Field(ge=1, le=8)  # the subagent's number on its agent's card
+    text: str = pydantic.Field(max_length=2000)  # what it does, as its agent described it
+
+
 class AgentIn(pydantic.BaseModel):
     label: str = pydantic.Field(min_length=1, max_length=20)
     state: str
     detail: str | None = pydantic.Field(default=None, max_length=2000)
     activity: str | None = None  # "thinking": the agent's log moved (the launcher's heartbeat)
     model: ModelIn | None = None  # with "started": the model the agent really runs with (its tag shows it)
+    # The agent's running subagents, for the squares on its card (api/agent_helpers.py). None: nothing said about them.
+    helpers: list[HelperIn] | None = pydantic.Field(default=None, max_length=8)
 
 
 def _bearer_token(request: Request) -> str:
@@ -151,7 +169,7 @@ async def create_team(body: TeamIn, user: User, db: AsyncSession, hub):
     models = [m.model_dump() for m in body.models] if body.models is not None else None
     return await team_api.create_team(
         db, hub, user.id, name=body.name, workers=body.workers, models=models, task=body.task, lead_model=body.lead_model,
-        gpu=body.gpu, layout=body.layout, auto_start=body.auto_start, repos=body.repos,
+        gpu=body.gpu, layout=body.layout, auto_start=body.auto_start, repos=body.repos, subagents=body.subagents,
     )
 
 
@@ -195,6 +213,24 @@ async def team_away(
     return await team_api.set_away(db, team, body.away)
 
 
+@router.put("/teams/{team_id}/subagents")
+async def team_subagents(
+    team_id: str, body: SubagentsIn, user: User = Depends(signed_in_owner), db: AsyncSession = Depends(get_db)
+):
+    """The owner's Subagents switch: each Claude Code member that starts from now may start up to 2 subagents."""
+    team = await team_api.own_team(db, user, team_id)
+    return await team_api.set_subagents(db, team, body.on)
+
+
+@router.post("/teams/{team_id}/computers")
+async def add_computers(
+    team_id: str, body: AddIn, user: User = Depends(signed_in_owner), db: AsyncSession = Depends(get_db)
+):
+    """The owner's Add computers while the team works: the Lead's next proposal of at most `count` starts at once."""
+    team = await team_api.own_team(db, user, team_id)
+    return await team_api.add_computers(db, team, body.count, body.note)
+
+
 @router.post("/teams/{team_id}/proposals/{proposal_id}/accept")
 async def accept_proposal(
     team_id: str, proposal_id: str, body: AcceptIn | None = None, user: User = Depends(signed_in_owner),
@@ -227,7 +263,8 @@ async def report_agent(
 ):
     team = await team_api.own_team(db, user, team_id)
     return await team_api.set_agent_state(
-        db, team, body.label, body.state, body.detail, body.activity, model=body.model.model_dump() if body.model else None
+        db, team, body.label, body.state, body.detail, body.activity, model=body.model.model_dump() if body.model else None,
+        helpers=[h.model_dump() for h in body.helpers] if body.helpers is not None else None,
     )
 
 

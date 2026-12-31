@@ -1,6 +1,7 @@
 // The agent team page's logic (pages/TeamView.tsx, api/routes/teams.py). No i18n or React import, so node --test can
 // load this file. Callers translate the strings with t().
 import { RECORDING_STRINGS } from './teamRecording.ts'
+import type { TeamAdd } from './teamAdd.ts'
 import type { TeamLayout, TeamLimits, TeamSetup } from './teamSetup.ts'
 
 export interface FileCount {
@@ -26,6 +27,7 @@ export interface TeamMember {
   login?: { state: 'ready' | 'shared' | string; site: string } | null // the private login window (loginStep)
   password?: 'pausing' | 'ready' | string | null // the owner paused the recording to type a password (passwordStep)
   recording?: { bytes: number } | null // its screen recording, once it has stopped (teamRecording.ts)
+  helpers?: { n: number; text: string }[] // its agent's running subagents: the green squares on its card (teamHelpers.ts)
 }
 
 // A member's latest Save files now (docs/superpowers/plans/ws-j-report.md).
@@ -82,6 +84,7 @@ export interface TeamProposal {
   workers: ProposalWorker[]
   proposer?: string // 'Lead' or a sub-Lead (L5)
   auto?: boolean // started by the owner's set-up (auto start), not a press
+  added?: boolean // started because the owner pressed Add computers (components/team/AddComputers.tsx)
   fit?: { ok: boolean; why: string } // pending under auto start: why it waits for the owner
 }
 
@@ -98,6 +101,7 @@ export interface TeamFeed {
   proposal?: TeamProposal | null
   seats?: { used: number; max: number }
   watch_url?: string
+  subagents?: boolean // the owner's Subagents switch: each Claude Code agent may start up to 2 (teamHelpers.ts)
   gpu?: { used: number; max: number; free: boolean } // whether a worker could get a GPU now (G4)
   proposals?: TeamProposal[] // each Lead's latest (L5)
   layout_text?: string | null
@@ -107,6 +111,7 @@ export interface TeamFeed {
   repos?: string[] // the open edition: the team's GitHub repositories as owner/name (github.ts)
   login_window?: boolean // whether this server has "Log in to a website" (LoginWindow.tsx). Off when not sent
   away_at?: string | null // when the owner pressed Stepping away, until I'm back (components/team/Away.tsx)
+  add?: TeamAdd | null // how many more computers can join now (teamAdd.ts). null once the team has stopped
   idle?: TeamIdle | null // set once nothing happened in the team for the warning time: the page asks (StillThere)
 }
 
@@ -215,6 +220,7 @@ export const TEAM_STRINGS = [
   'The Lead tells you what it decided without you.',
   'The Lead is asking its questions now. Answer what you can before you go. The team carries on either way.',
   'Could not tell the team. Try again.',
+  'You added these', // a proposal the owner's Add computers started (teamAdd.ts)
   'Team stopped',
   'No outputs yet',
   '{name} is working',
@@ -339,16 +345,17 @@ export const TEAM_STRINGS = [
   'Pause recording and enter password',
   'Password entered',
   'Pausing the recording. Do not type your password yet.',
-  'Recording paused, and the agent is stopped. Enter your password, then press Password entered.',
+  "Recording paused. The agent's commands are paused too, but a program that is already running could still read what you type. Enter your password, then press Password entered.",
   'Could not pause the recording. Do not type a password. Try again.',
   'Could not start the agent again. The recording is still paused. Try again.',
   'After that, the agent can use the account you signed in to.',
   // the private login window (components/team/LoginWindow.tsx)
   'Log in to a website',
-  'Which website? It opens in a private window that the agent cannot see.',
+  'Beta: under development',
+  'Which website? It opens in a private window, designed to stay hidden from the agent.',
   'Opening a private window. Do not type your password yet.',
   'Private window: {site}',
-  'The agent cannot see this window, and it is not recorded. Sign in, then press Done.',
+  'This window is designed to stay hidden from the agent and out of the recording. Sign in, then press Done.',
   'Could not open a private window. Check the address and try again.',
   'That did not work. Press Done or Cancel again.',
   'The agent can now use your account on {site} until the computer stops. The recording shows it from now on.',

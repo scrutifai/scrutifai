@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react'
 import { t } from '../../i18n'
 import type { TeamFeed } from '../../team'
+import { SUBAGENTS_HELP } from '../../teamHelpers'
 import { GROUP_MAX, formError, formFrom, formText, isDeep, setupPill, type Msg, type SetupForm } from '../../teamSetup'
 import '../../teamSetup.css'
 
@@ -40,7 +41,47 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
   )
 }
 
-export default function SetupPanel({ feed, onSave }: { feed: TeamFeed; onSave: (f: SetupForm) => Promise<string[]> }) {
+// The Subagents switch (docs/superpowers/specs/2026-12-30-subagents-design.md): it is the team's own, not part of the
+// shape, so it saves at once and not with the panel's Save. It shows the press at once and goes back when it fails.
+function SubagentsSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => Promise<void> }) {
+  // What the owner pressed and what the feed said then. It counts until the feed says something new.
+  const [pressed, setPressed] = useState<{ to: boolean; was: boolean } | null>(null)
+  const [failed, setFailed] = useState(false)
+  const shown = pressed && pressed.was === on ? pressed.to : on
+
+  async function press(next: boolean) {
+    setPressed({ to: next, was: on })
+    setFailed(false)
+    try {
+      await onChange(next)
+    } catch {
+      setPressed(null)
+      setFailed(true)
+    }
+  }
+
+  return (
+    <>
+      <Switch on={shown} label={t('Subagents')} onChange={(next) => void press(next)} />
+      <p className="team-setup-help">{t(SUBAGENTS_HELP)}</p>
+      {failed && (
+        <p className="team-error" role="alert">
+          {t('Could not save. Try again.')}
+        </p>
+      )}
+    </>
+  )
+}
+
+export default function SetupPanel({
+  feed,
+  onSave,
+  onSubagents,
+}: {
+  feed: TeamFeed
+  onSave: (f: SetupForm) => Promise<string[]>
+  onSubagents: (on: boolean) => Promise<void>
+}) {
   const [open, setOpen] = useState(false) // opened by its button only (review M8)
   const [form, setForm] = useState<SetupForm>(() => formFrom(feed))
   const [saving, setSaving] = useState(false)
@@ -148,6 +189,7 @@ export default function SetupPanel({ feed, onSave }: { feed: TeamFeed; onSave: (
           <p className="team-setup-help">
             {form.auto_start ? t('Proposals that fit start by themselves.') : t('You press Start workers for each proposal.')}
           </p>
+          <SubagentsSwitch on={!!feed.subagents} onChange={onSubagents} />
           <p className="team-setup-size">{formText(form, t)}</p>
           {error && (
             <p className="team-error" role="alert">

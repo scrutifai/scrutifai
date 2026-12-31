@@ -15,7 +15,7 @@
 // program that has it now was started then (procs.ts): a file outlives a crash and a restart, and the system gives
 // the numbers of ended programs to new ones. `scrutifai up` and the program that runs the stop are never ended.
 import { spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, parse, resolve } from 'node:path';
 import { apiClient, ApiError, type Api } from './api.ts';
 import { activePlace, loadConfig, mcpUrl, noSignIn, placeOfApi, saveTeamPlace, scrutifaiDir, signInAdvice, teamPlace, upLock, type PlaceName } from './config.ts';
@@ -25,7 +25,8 @@ import { ensurePinnedTools } from './agents/tools.ts';
 import { isModelId, isTeamId } from './agents/validate.ts';
 import { sameStart, SELF_STARTED, startTimes } from './procs.ts';
 import { detectHarnesses, HARNESSES, memberKey, modelsOf, spawnAgent, writePlanFiles, type Found, type LaunchPlan, type MemberSetup, type Model } from './harnesses/index.ts';
-import { buildPrompt, DEEP_LEAD, groupLeadsNote, leadOf, noTaskYet, startingNote } from './prompts.ts';
+import { buildPrompt, DEEP_LEAD, groupLeadsNote, helpersNote, leadOf, noTaskYet, startingNote } from './prompts.ts';
+import { HelperLog, forReport } from './agents/helper-log.ts';
 import { againPlan, CONTINUE_NOTE, CONTINUE_RESUME, saveMember, type AgentsAgain } from './continue.ts';
 import {
   backoffMs, classifyExit, CrashCounter, DEFAULT_POLICY, lastError, logToRead, probeUrl, probeUrlOf, RESTART_NOTE, RESUME_PROMPT,
@@ -46,6 +47,8 @@ interface Feed {
   id: string; name: string; stopped_at: string | null; watch_url?: string; url?: string; task?: string | null;
   models?: Model[]; members: Member[]; layout_text?: string | null; setup?: { auto_start: boolean } | null;
   layout?: { group_leads?: number } | null;
+  /** The owner's Subagents switch: a Claude Code member that starts now may start up to 2 subagents of its own. */
+  subagents?: boolean;
 }
 
 /** The team shape the owner asks for: sub-Leads, workers per sub-Lead, the Lead's own workers, one GPU worker. The
@@ -97,6 +100,8 @@ export interface TeamOpts {
   hosted?: boolean;
   /** With a layout: proposals that fit it start without a press (default true; --no-auto-start). */
   autoStart?: boolean;
+  /** The team's Subagents switch is on from the start (--subagents): the Lead starts before the owner sees the page. */
+  subagents?: boolean;
   pollMs?: number; startTimeoutMs?: number; signal?: AbortSignal;
   /** Recovery from internet drops (reconnect.ts): timings, and the network probe (tests pass fakes). */
   reconnect?: Partial<ReconnectPolicy>; probe?: (url: string) => Promise<boolean>;
@@ -154,10 +159,22 @@ interface Trouble { since: number; relaunches: number; crashes: CrashCounter }
 interface AgentEntry {
   child: ChildProcess; pid: number; exited: number | null; reported: boolean; log: string; logSize: number; lastBeat: number;
   spec?: AgentSpec; startedAt: number; recovering: boolean; trouble?: Trouble;
+  /** Its running subagents, read from its log from `helperAt` on (the log's size when this agent started: the log
+   *  is added to, never emptied). `helpersSaid`: ScrutifAI may still show some, so an empty list is said once. */
+  helpers: HelperLog; helperAt: number; helpersSaid: boolean;
   /** It ended by itself with no error (it stopped waiting for messages): a new message starts it again. */
   ended?: boolean;
   /** It was started for a message: `since` names the message, `tries` counts the starts for it. */
   woken?: { since: string; tries: number };
+}
+
+/** The most of a log read in one go for its subagent lines: the rest is read at the next look. */
+const HELPER_READ_MAX = 8 * 1024 * 1024;
+
+function readBytes(file: string, from: number, to: number): Buffer {
+  const buf = Buffer.alloc(to - from);
+  const fd = openSync(file, 'r');
+  try { return buf.subarray(0, readSync(fd, buf, 0, buf.length, from)); } finally { closeSync(fd); }
 }
 
 /** An answer from ScrutifAI's API that is a real 401 or 404 (JSON from the API, not a captive portal's page). */
@@ -340,6 +357,7 @@ class Launcher {
     const setup: MemberSetup = {
       label: m.label, runId: m.run_id, mcpUrl: this.mcp, token: this.token, model: pick.model,
       privDir: this.dirs.priv, workDir: this.dirs.work, outDir: this.dirs.out, denyDirs: [scrutifaiDir(this.ctx)],
+      subagents: feed.subagents === true,
     };
     let plan: LaunchPlan;
     try {
@@ -365,7 +383,9 @@ class Launcher {
       CHANNEL: group ? `#${group}` : '#team', LEADER: group ?? 'Lead',
       DEEP: deep ? DEEP_LEAD : '', GROUPS: deep && role === 'sublead' ? groupLeadsNote(m.label) : '',
       STARTING: startingNote(feed.setup, feed.layout_text),
-      LAYOUT: feed.layout_text ? `The owner asked for this layout: ${feed.layout_text}. Propose exactly that.`
+      // Only where the member really has the helper type: a Claude Code agent, and not with the owner's own switch.
+      HELPERS: helpersNote(setup.subagents === true && pick.found.harness.id === 'claude' && this.ctx.env.SCRUTIFAI_CLAUDE_MULTIAGENT !== '1'),
+      LAYOUT: feed.layout_text ? `The owner asked for this layout: ${feed.layout_text}. Propose exactly that, and more only when the owner asks for more.`
         : 'The owner named no layout: choose the shape the work needs (most work needs no sub-Leads).',
     });
     writePlanFiles(plan);
@@ -417,17 +437,56 @@ class Launcher {
   }
 
   /** Follow each running agent's log: when it grew (any event, thinking included), tell ScrutifAI at most every
-   *  THINKING_REPORT_MS, so the team page shows Thinking instead of Idle between tool calls. */
+   *  THINKING_REPORT_MS, so the team page shows Thinking instead of Idle between tool calls. The log also says which
+   *  subagents the agent runs (agents/helper-log.ts): the list goes along when it changed, and with every report
+   *  while one runs, since ScrutifAI forgets a list it has not heard of for 90 seconds. */
   async heartbeat(teamId: string, now = Date.now()): Promise<void> {
     for (const [label, a] of this.agents) {
-      if (a.exited !== null) continue;
+      const said = (list: { n: number; text: string }[], thinking = true) => {
+        const helpers = forReport(list);
+        a.helpersSaid = helpers.length > 0;
+        return this.api.post(`/teams/${teamId}/agents`, { label, state: 'started', ...(thinking ? { activity: 'thinking' } : {}), helpers }).catch(() => undefined);
+      };
+      if (a.exited !== null) { // an agent that ended runs no subagents
+        a.helpers.clear();
+        // Ended by itself: clear its list once, and do not call it Thinking. Stopped with an error: checkExits said
+        // failed or reconnecting, and ScrutifAI clears the list with that. A "started" here would hide the failure.
+        if (a.helpersSaid && a.exited === 0) await said([], false);
+        a.helpersSaid = false;
+        continue;
+      }
       let size = a.logSize;
       try { size = statSync(a.log).size; } catch { continue; }
-      if (size <= a.logSize) continue;
-      a.logSize = size;
-      if (now - a.lastBeat < THINKING_REPORT_MS) continue;
-      a.lastBeat = now;
-      await this.api.post(`/teams/${teamId}/agents`, { label, state: 'started', activity: 'thinking' }).catch(() => undefined);
+      let changed = false;
+      if (size < a.helperAt) { // the log was replaced by a shorter one
+        changed = a.helpers.clear();
+        a.helperAt = 0;
+      }
+      if (size > a.helperAt) {
+        const to = Math.min(size, a.helperAt + HELPER_READ_MAX);
+        try {
+          changed = a.helpers.pushBytes(readBytes(a.log, a.helperAt, to)) || changed;
+          a.helperAt = to;
+        } catch { /* read at the next look */ }
+      }
+      // A subagent that was stopped runs no stop hook: its place file would count against the limit of 3 for two
+      // hours. The log says it ended, so its place is freed here. For one that ended by itself the file is gone.
+      const slots = a.spec?.plan.helperSlots;
+      for (const id of a.helpers.ended()) {
+        if (!slots) break;
+        try { rmSync(join(slots, id), { force: true }); } catch { /* the hook forgets it after two hours */ }
+      }
+      const helpers = a.helpers.list();
+      const grew = size > a.logSize;
+      if (grew) a.logSize = size;
+      const due = now - a.lastBeat >= THINKING_REPORT_MS;
+      if (changed || (helpers.length ? due : a.helpersSaid)) {
+        a.lastBeat = now;
+        await said(helpers);
+      } else if (grew && due) {
+        a.lastBeat = now;
+        await this.api.post(`/teams/${teamId}/agents`, { label, state: 'started', activity: 'thinking' }).catch(() => undefined);
+      }
     }
   }
 
@@ -507,9 +566,12 @@ class Launcher {
 
   /** Start (or start again) an agent process and follow it. Throws when it cannot start. */
   private spawn(spec: AgentSpec, args: string[], promptFile: string, trouble?: Trouble): AgentEntry {
+    let helperAt = 0; // what the log holds before this start is not this agent's
+    try { helperAt = statSync(spec.log).size; } catch { /* no log yet */ }
     const child = spawnAgent(this.ctx, { ...spec.plan, args }, spec.fake, { prompt: promptFile, log: spec.log, err: spec.err });
     const entry: AgentEntry = { child, pid: child.pid ?? -1, exited: null, reported: false, log: spec.log, logSize: 0, lastBeat: 0,
-      spec, startedAt: Date.now(), recovering: false, trouble };
+      spec, startedAt: Date.now(), recovering: false, trouble,
+      helpers: new HelperLog(), helperAt, helpersSaid: this.agents.get(spec.member.label)?.helpersSaid ?? false };
     child.on('error', () => { entry.exited = -1; });
     child.on('exit', (code) => { entry.exited = code ?? -1; });
     this.agents.set(spec.member.label, entry);
@@ -657,6 +719,7 @@ export async function runTeam(ctx: Ctx, opts: TeamOpts): Promise<number> {
     const leadModel = opts.model ?? models[0]?.id; // the model the Lead's agent runs with (shown on its tag)
     const created = await api.post('/teams', { name, workers: opts.workers ?? 0, models, task, ...(leadModel ? { lead_model: leadModel } : {}),
       ...(opts.gpu ? { gpu: true } : {}),
+      ...(opts.subagents ? { subagents: true } : {}),
       ...(opts.layout ? { layout: { ...opts.layout, gpu: Boolean(opts.gpu) }, auto_start: opts.autoStart !== false } : {}) });
     teamId = created.id;
     if (opts.layout) {

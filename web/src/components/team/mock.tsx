@@ -69,7 +69,8 @@ function fullFeed(): TeamFeed {
     stopped_at: null,
     models: MODELS,
     proposal: proposal('accepted'),
-    seats: { used: 4, max: 4 },
+    seats: { used: 4, max: 13 },
+    add: { most: 3, why: { code: 'pc', max: 7 }, asked: 0 },
     watch_url: 'http://localhost:5191/teams/mock',
     members: [
       member('Lead', { activity: 'busy' }),
@@ -206,6 +207,7 @@ export function mockSource(kind: string): TeamSource {
   // ?mock=two and ?mock=three: a small team, for its Overview
   const few = (n: number): TeamFeed => ({ ...full, seats: { used: n, max: 4 }, members: full.members.slice(0, n) })
   let feed = kind === 'two' ? few(2) : kind === 'three' ? few(3) : kind === 'lead' ? leadFeed() : kind === 'stopped' ? stoppedFeed() : kind === 'tree' ? treeFeed() : fullFeed()
+  feed = { ...feed, login_window: true } // the private login window is on, as on every server that does not switch it off
   if (kind === 'idle') feed = { ...feed, idle: { minutes: 31, left: 29 } } // ?mock=idle: "Are you still there?"
   let n = 100
   let answers = 0
@@ -263,6 +265,32 @@ export function mockSource(kind: string): TeamSource {
           : 'While you were away I kept the grants that need a co-signer, marked with a star. One question is open: the address for the forms.'
         feed = { ...feed, messages: [...feed.messages, msg(`q${n}`, 21, 'Lead', 'owner', text, { question: away })] }
       }, 700)
+    },
+    async setSubagents(on) {
+      n += 1
+      const line = on
+        ? 'Subagents are on: each Claude Code agent that starts from now may start up to 2.'
+        : 'Subagents are off for agents that start from now.'
+      // The made-up team shows what a card looks like with them: two subagents on the first worker's computer.
+      const first = feed.members.find((m) => m.role === 'worker')?.label
+      const helpers = on ? [{ n: 1, text: 'check the price table' }, { n: 2, text: 'convert the 40 PDFs' }] : []
+      feed = {
+        ...feed,
+        subagents: on,
+        members: feed.members.map((m) => (m.label === first ? { ...m, helpers } : m)),
+        messages: [...feed.messages, msg(`s${n}`, 20, 'system', '#team', line)],
+      }
+    },
+    async addComputers(count) {
+      n += 1
+      const what = count === 1 ? '1 more computer. The Lead gives it a task, and it starts by itself.' : `${count} more computers. The Lead gives each a task, and they start by themselves.`
+      feed = { ...feed, add: { ...feed.add!, asked: count }, messages: [...feed.messages, msg(`add${n}`, 20, 'system', '#team', `You added ${what}`)] }
+      setTimeout(() => {
+        const own = feed.members.filter((m) => /^W\d+$/.test(m.label)).length
+        const more = Array.from({ length: count }, (_, i) => member(`W${own + 1 + i}`, { activity: 'busy', model: 'claude-sonnet-5-5' }))
+        const members = [...feed.members, ...more]
+        feed = { ...feed, members, add: { ...feed.add!, most: Math.max(0, feed.add!.most - count), asked: 0 }, seats: { used: members.length, max: 13 } }
+      }, 2500)
     },
     async saveSetup(body) {
       const { models, ...layout } = body.layout

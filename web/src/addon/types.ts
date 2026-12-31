@@ -14,4 +14,5 @@ export interface WebAddon {
   HomeAside?: ComponentType                                 // the right column of Home
   AccountExtra?: ComponentType                              // below the core Account page
   onMe?: (me: Me) => void                                   // after GET /me
+  upgrade?: { to: string }                                  // the app bar's Upgrade button leads here; absent: no button
 }

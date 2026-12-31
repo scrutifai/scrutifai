@@ -260,6 +260,24 @@ async def test_accept_stops_started_workers_when_one_fails(client, db, hub):
     assert [m["label"] for m in feed["members"]] == ["Lead"] and feed["seats"]["used"] == 1
 
 
+@pytest.mark.parametrize("detail, words", [
+    ({"field": "computers", "code": "full", "message": "All computers are busy right now."}, "All computers are busy right now."),
+    ("too many live computers: at most 4 at once", "too many live computers: at most 4 at once"),
+])
+async def test_a_new_team_whose_start_is_refused_says_the_refusals_words(client, db, hub, monkeypatch, detail, words):
+    """A start is refused with fields ({"field", "code", "message"}, api/routes/runs.py) or with a text: the person reads
+    the words, never a Python dict."""
+    from fastapi import HTTPException
+
+    async def refused(*args, **kwargs):
+        raise HTTPException(503, detail)
+
+    await _big_host(db)
+    monkeypatch.setattr(teams_mod, "_start_member", refused)
+    r = await client.post("/teams", json={"name": "Grants"}, headers=H)
+    assert r.status_code == 503 and r.json()["detail"] == f"could not start Lead: {words}", r.text
+
+
 async def test_accept_on_two_hosts_is_409(client, db, hub):
     team = await _new(client, db, models=[SONNET])
     await _running(db, team["id"])

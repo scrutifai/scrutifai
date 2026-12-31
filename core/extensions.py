@@ -54,7 +54,12 @@ class StartPolicy(Protocol):
     """May this user start a computer or a team, and how big may a team be. Every method may raise an
     HTTPException, which the caller gets as it is. `check_computer` runs under the start lock, so two parallel
     starts cannot both take the last place. `live_limit` is the most computers the user may have at once, None
-    for no limit of its own (the machine's slots and `settings.team_max_seats` still apply)."""
+    for no limit of its own (the machine's slots and `settings.team_max_seats` still apply).
+
+    A policy may also have `add_room(db, user, room) -> dict`. It is asked for by name (`team_add_room` below), so a
+    policy without it keeps working: its own say on Add computers for a running team. `room` is the team's answer
+    {"most", "why": {"code", "max"}} (api/teams.py `add_room`). It returns that, or a lower "most" with its own "why",
+    which may carry "text": the sentence the person reads in place of the core's. The open edition has none."""
 
     async def check_computer(self, db: Any, user: Any, config: dict, now: Any) -> None: ...
 
@@ -166,3 +171,10 @@ async def emit_computer_flagged(db: Any, run: Any, flag: str, **details: Any) ->
                 await hook.computer_flagged(db, run, flag, **details)
         except Exception:
             log.exception("computer_flagged hook %s failed", type(hook).__name__)
+
+
+async def team_add_room(db: Any, user: Any, room: dict) -> dict:
+    """The start policy's own say on Add computers for a running team (`StartPolicy`), or `room` as it is when the
+    policy has no `add_room`."""
+    ask = getattr(ext.starts, "add_room", None)
+    return await ask(db, user, room) if ask is not None else room

@@ -286,6 +286,27 @@ test('start_team: the team starts on this PC with each member on its own tool, a
   });
 });
 
+test('start_team: the form\'s Subagents switch goes to the new team, and only as true or false', async () => {
+  const w = await running({ env: { SCRUTIFAI_FAKE_HARNESS: 'claude' } });
+  await closing(w, async () => {
+    const lead = { label: 'Lead', tool: 'claude', model: 'claude-haiku-5-5' };
+    const creates = () => w.api.requests.filter((r) => r.method === 'POST' && r.path === '/teams');
+    const on = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'With helpers', members: [lead], subagents: true }));
+    assert.equal(on.ok, true, on.message);
+    assert.equal(creates().at(-1)!.body.subagents, true);
+    const off = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'Without', members: [lead], subagents: false }));
+    assert.equal(off.ok, true, off.message);
+    assert.equal('subagents' in creates().at(-1)!.body, false);
+    const before = creates().length;
+    for (const bad of ['yes', 1, 0, {}]) { // null counts as not given, as for every other field
+      const no = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'T', members: [lead], subagents: bad }));
+      assert.equal(no.ok, false, JSON.stringify(bad));
+      assert.match(no.message, /subagents is true or false/);
+    }
+    assert.equal(creates().length, before);
+  });
+});
+
 test('start_team: the experimental bigger team sends its shape, and the Lead builds it by itself', async () => {
   const w = await running({ env: { SCRUTIFAI_FAKE_HARNESS: 'claude' } });
   await closing(w, async () => {

@@ -4,7 +4,17 @@ import { join } from 'node:path';
 import { PROMPTS_DIR } from './paths.ts';
 
 export type PromptVars = Record<'LABEL' | 'RUN_ID' | 'TEAM_NAME' | 'TEAM_ID' | 'TEAM_LIST' | 'TEAM_URL' | 'WORKERS' | 'BRIEF' | 'TASK' | 'MODELS', string>
-  & Partial<Record<'CHANNEL' | 'LAYOUT' | 'LEADER' | 'STARTING' | 'DEEP' | 'GROUPS' | 'ROLE' | 'BOSS' | 'BOSS_LABEL' | 'UP_CHANNEL' | 'PEERS', string>>;
+  & Partial<Record<'CHANNEL' | 'LAYOUT' | 'LEADER' | 'STARTING' | 'DEEP' | 'GROUPS' | 'ROLE' | 'BOSS' | 'BOSS_LABEL' | 'UP_CHANNEL' | 'PEERS' | 'HELPERS', string>>;
+
+/** Rule 7 of the team's rules, for a member that has the `helper` subagent type (the team's Subagents switch is on
+ *  and it runs Claude Code: harnesses/claude.ts). Nothing for any other member. */
+export function helpersNote(on: boolean): string {
+  if (!on) return '';
+  return '7. You may start up to 2 subagents at a time with the Agent tool, type `helper`. A subagent works on your computer: it\n'
+    + '   runs commands and works with files, in the same folders as you. It cannot use the screen, the chat or the team\n'
+    + '   tools, and it cannot start subagents. Give each a short description of what it does: the owner sees it on your\n'
+    + '   computer\'s card. Use them for parts that need no screen, and keep the screen work and all messages yourself.\n';
+}
 
 export const AUTO_OFF = 'Auto start is off: workers start only when the owner presses **Start workers** on the team page.';
 
@@ -69,7 +79,10 @@ function subleadVars(label: string): Partial<PromptVars> {
 }
 
 export function buildPrompt(role: 'lead' | 'sublead' | 'worker', vars: PromptVars, dir = PROMPTS_DIR): string {
-  const rules = readFileSync(join(dir, 'rules.md'), 'utf8');
+  let rules = readFileSync(join(dir, 'rules.md'), 'utf8');
+  // Rule 7 follows the six rules of rules.md. It is added here and not as a placeholder in that file, which
+  // scripts/team.ps1 reads too.
+  if (vars.HELPERS) rules = rules.replace(/\s*$/, '\n') + vars.HELPERS;
   let text = readFileSync(join(dir, `${role}.md`), 'utf8');
   if (role === 'worker' && !text.includes('{{TASK}}')) text += '\n\n# Your task\n\n{{TASK}}\n';
   if (role === 'worker') text += groupNote(vars.LABEL);

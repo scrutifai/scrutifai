@@ -8,6 +8,7 @@
 // under a collapsed All files (docs/superpowers/plans/ws-g-report.md). While the team is live, a computer that has
 // stopped shows its recording where its live screen was, once it is the big one.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import AddComputers from '../components/team/AddComputers'
 import { AwayButton } from '../components/team/Away'
 import AllFiles, { DownloadButton, Spinner } from '../components/team/AllFiles'
 import ChatPanel from '../components/team/ChatPanel'
@@ -229,10 +230,20 @@ export default function TeamView({ id }: { id: string }) {
     load()
   }
 
+  async function setSubagents(on: boolean) {
+    await source!.setSubagents(on)
+    load()
+  }
+
   async function saveSetup(form: SetupForm): Promise<string[]> {
     const out = await source!.saveSetup(setupBody(form))
     load()
     return out.started ?? []
+  }
+
+  async function addComputers(count: number, note: string) {
+    await source!.addComputers(count, note)
+    load()
   }
 
   async function stopNow() {
@@ -296,7 +307,8 @@ export default function TeamView({ id }: { id: string }) {
         )}
         <span className="team-bar-fill" />
         {canOverview && !stopped && <ViewSwitch overview={overview} onChange={setOverview} />}
-        {!stopped && <SetupPanel feed={feed} onSave={saveSetup} />}
+        {!stopped && feed.add && <AddComputers add={feed.add} onAdd={addComputers} />}
+        {!stopped && <SetupPanel feed={feed} onSave={saveSetup} onSubagents={setSubagents} />}
         {!stopped && <AwayButton away={!!feed.away_at} onAway={setAway} />}
         {feed.seats && !stopped && (
           <span className="team-seats" title={startedText ?? undefined}>

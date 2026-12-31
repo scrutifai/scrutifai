@@ -192,7 +192,13 @@ class Page {
     // screens, and end at the middle of each worker's side.
     const stacked = (child: string) => !isSubLead(child) && isGroupLead(leadOf(child) ?? '')
     const side = (r: DOMRect) => (isRtl ? r.right + 3 : r.left - 3)
-    return {
+    // More than three workers make a second row: the first tile of the row above, when this one is lower.
+    const above = (child: string) => {
+      const el = this.tile(child)?.el
+      const first = el?.closest('.team-tree-row')?.firstElementChild?.getBoundingClientRect()
+      return el && first && el.getBoundingClientRect().top > first.bottom - 1 ? first : null
+    }
+    const geo: TreeGeo = {
       port: (parent, child) => {
         const p = box(parent)
         if (!p) return null
@@ -208,10 +214,21 @@ class Page {
         if (!t) return null
         const r = t.el.getBoundingClientRect()
         if (stacked(child)) return { x: side(r), y: r.top + r.height / 2 }
+        if (above(child)) {
+          const h = this.head(t.el)
+          return { x: isRtl ? r.right : r.left, y: h.top + h.height / 2 }
+        }
         const g = isSubLead(child) ? t.el.closest('.team-tree-group')?.getBoundingClientRect() : null
         return { x: centreX(r), y: (g ?? r).top }
       },
+      via: (child) => {
+        const first = above(child)
+        const r = box(child)
+        const p = first && geo.port(leadOf(child) ?? 'Lead', child)
+        return first && r && p ? { x: side(r), y: (p.y + first.top) / 2 } : null
+      },
     }
+    return geo
   }
 
   path(f: Flight): Pt[] | null {

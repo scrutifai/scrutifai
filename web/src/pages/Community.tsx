@@ -6,6 +6,7 @@ import { BUILDING_NOW, KEEP, LONG_NOTE, askPrograms, reasonLine, sizeText, watch
 import {
   DOWNLOAD_URL,
   ELSEWHERE,
+  EVERYTHING,
   GET_IT,
   LIST_URL,
   NONE_YET,
@@ -13,25 +14,36 @@ import {
   NOT_REACHED,
   NO_AUTHOR,
   OUT_OF_DATE,
+  SORTS,
   askList,
-  groupsOf,
+  categoriesOf,
   installPack,
   needNames,
   removePack,
   rowState,
+  shownPacks,
+  starsText,
   takenOffHere,
   takenOffLine,
+  tileOf,
   warningLine,
+  type Choice,
   type CommunityList,
   type CommunityPack,
+  type Sort,
 } from '../community.ts'
 
 // `/community`, in both editions (lib/coreNav.ts CORE_NAV): programs for the computers that other people made. The
 // server reads the public list and checks it (GET /community-packs). ScrutifAI has not checked any of them for
 // safety, and the box on top says so on every visit.
-// In the open edition on the PC that runs ScrutifAI (`onThisPc`, the rule the Programs page has) a row has an Install
+// Each program is a box in a grid: a square with the first letter of its name (never the program's own logo), its
+// name and author, the stars its own project has on GitHub when the server knows them, what it does, and small
+// labels for its category, whether its install was checked, and its size.
+// Above the boxes: a search, an order, "Show only" with its two boxes to tick, and one button for each category with
+// its number of programs.
+// In the open edition on the PC that runs ScrutifAI (`onThisPc`, the rule the Programs page has) a box has an Install
 // button. It opens a warning box first. After "Install anyway" the PC downloads and checks the program, then sets
-// the programs up, and the row shows the PC's lines as the Programs page does (community.ts, programs.ts).
+// the programs up, and the box shows the PC's lines as the Programs page does (community.ts, programs.ts).
 // Everywhere else the page only lists: nothing from the list is ever installed on ScrutifAI's servers.
 // The list's names, summaries, licences and sources are other people's words and are shown as they came. A category
 // goes through t(): the list uses the categories of ScrutifAI's own programs.
@@ -88,7 +100,7 @@ export default function Community({ onThisPc }: { onThisPc: boolean }) {
   const [last, setLast] = useState<Ended | null>(null) // how the last install or removal ended
   const [at, setAt] = useState('') // the id of the program the lines are about: they show in its row
   const [working, setWorking] = useState(false)
-  const [query, setQuery] = useState('')
+  const [choice, setChoice] = useState<Choice>(EVERYTHING) // the search, the category, the filters and the order
   const [asked, setAsked] = useState<CommunityPack | null>(null) // the warning box is open for this program
   const shown = useRef<Flag>({ aborted: false })
   const have = useRef(false) // this PC has answered: asking it again shows no waiting line
@@ -176,6 +188,8 @@ export default function Community({ onThisPc }: { onThisPc: boolean }) {
   const install = (p: CommunityPack) => work(p.id, (opts) => installPack(api, p.id, opts))
   const remove = (id: string) => work(id, (opts) => removePack(api, id, opts))
 
+  const choose = (part: Partial<Choice>) => setChoice((c) => ({ ...c, ...part }))
+
   function ask(p: CommunityPack, button: HTMLElement) {
     opener.current = button
     setAsked(p)
@@ -195,11 +209,12 @@ export default function Community({ onThisPc }: { onThisPc: boolean }) {
   const busy = working || Boolean(status?.building)
   const reason = reasonLine(status?.reason ?? '')
   const ended = last ? reasonLine(last.line) : null // the PC's fixed sentences, without a command for a terminal
-  const groups = list ? groupsOf(list.packs, query) : []
+  const cats = list ? categoriesOf(list.packs) : []
+  const boxes = list ? shownPacks(list.packs, choice, status) : []
   const takenOff = list ? takenOffHere(list, status) : []
-  // The lines go in the row they are about. A set-up that no row here started, or whose row the search hides, has
-  // them above the list.
-  const inRow = takenOff.some((x) => x.id === at) || groups.some((g) => g.packs.some((p) => p.id === at))
+  // The lines go in the box they are about. A set-up that no box here started, or whose box the search or a filter
+  // hides, has them above the boxes.
+  const inRow = takenOff.some((x) => x.id === at) || boxes.some((p) => p.id === at)
 
   const said = (
     <span className="cm-said" role="status" aria-live="polite">
@@ -226,7 +241,7 @@ export default function Community({ onThisPc }: { onThisPc: boolean }) {
           </a>
         </p>
       )}
-      <section className="pr-card">
+      <section className="cm-board">
         {loading ? (
           <p className="pr-muted" role="status">
             {t('Loading…')}
@@ -288,48 +303,98 @@ export default function Community({ onThisPc }: { onThisPc: boolean }) {
               <p className="pr-empty">{t(NONE_YET)}</p>
             ) : (
               <>
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t('Search programs')}
-                  aria-label={t('Search programs')}
-                  autoComplete="off"
-                />
-                {groups.length === 0 && <p className="pr-empty">{t('No program matches your search.')}</p>}
-                {groups.map((g) => (
-                  <div className="pr-panel" key={g.category}>
-                    <p className="o1-label">{t(g.category)}</p>
-                    <ul className="pr-list cm-list">
-                      {g.packs.map((p) => {
-                        const state = rowState(p, status, onThisPc)
-                        const needs = needNames(p, list.packs, status)
-                        const facts = [
-                          sizeText(p.sizeMb),
-                          p.licence && t('Licence: {licence}', { licence: p.licence }),
-                          p.source && t('Downloads from {source}', { source: p.source }),
-                        ].filter(Boolean)
-                        return (
-                          <li key={p.id}>
-                            <span className="pr-row-main">
+                <div className="cm-tools">
+                  <input
+                    type="search"
+                    value={choice.query}
+                    onChange={(e) => choose({ query: e.target.value })}
+                    placeholder={t('Search programs')}
+                    aria-label={t('Search programs')}
+                    autoComplete="off"
+                  />
+                  <label className="cm-sort">
+                    <span>{t('Sort by')}</span>
+                    <select value={choice.sort} onChange={(e) => choose({ sort: e.target.value as Sort })}>
+                      {SORTS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {t(s.label)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="cm-only" role="group" aria-label={t('Show only')}>
+                    <span>{t('Show only')}</span>
+                    <label className="cm-check">
+                      <input type="checkbox" checked={choice.testedOnly} onChange={(e) => choose({ testedOnly: e.target.checked })} />
+                      {t('Install checked by ScrutifAI')}
+                    </label>
+                    {status?.available && (
+                      <label className="cm-check">
+                        <input type="checkbox" checked={choice.installedOnly} onChange={(e) => choose({ installedOnly: e.target.checked })} />
+                        {t('Installed on this PC')}
+                      </label>
+                    )}
+                  </div>
+                </div>
+                <div className="cm-chips" role="group" aria-label={t('Categories')}>
+                  <button type="button" aria-pressed={choice.category === ''} onClick={() => choose({ category: '' })}>
+                    {t('All')} <span>{list.packs.length}</span>
+                  </button>
+                  {cats.map((c) => (
+                    <button type="button" key={c.category} aria-pressed={choice.category === c.category} onClick={() => choose({ category: c.category })}>
+                      {t(c.category)} <span>{c.count}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="pr-muted cm-count" role="status">
+                  {t('{shown} of {count} programs', { shown: boxes.length, count: list.packs.length })}
+                </p>
+                {boxes.length === 0 && <p className="pr-empty">{t('No program matches your search.')}</p>}
+                {boxes.length > 0 && (
+                  <ul className="cm-grid">
+                    {boxes.map((p) => {
+                      const state = rowState(p, status, onThisPc)
+                      const needs = needNames(p, list.packs, status)
+                      const tile = tileOf(p)
+                      const size = sizeText(p.sizeMb) // nothing for a size of 0
+                      return (
+                        <li className="cm-card" key={p.id}>
+                          <div className="cm-head">
+                            <span className="cm-tile" data-tone={tile.tone} aria-hidden="true">
+                              {tile.letter}
+                            </span>
+                            <span className="cm-title">
                               <strong>{p.name}</strong>
                               <small>{t('by {author}', { author: p.author || t(NO_AUTHOR) })}</small>
-                              <small>{p.summary}</small>
-                              {facts.length > 0 && <small>{facts.join(' · ')}</small>}
-                              {!p.tested && <small>{t('Not tested yet, it may fail')}</small>}
-                              {needs.length > 0 && <small>{t('Needs {names}', { names: needs.join(', ') })}</small>}
-                              <small>
-                                <a href={list.reportUrl} target="_blank" rel="noopener noreferrer">
-                                  {t('Report')}
-                                </a>
-                              </small>
-                              {at === p.id && said}
                             </span>
+                            {p.stars !== null && (
+                              <span className="cm-stars" role="img" aria-label={t('{stars} stars on GitHub', { stars: p.stars })} title={t('{stars} stars on GitHub', { stars: p.stars })}>
+                                <b aria-hidden="true">★</b>
+                                {starsText(p.stars)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="cm-sum">{p.summary}</p>
+                          <div className="cm-tags">
+                            <span>{t(p.category)}</span>
+                            {p.tested ? <span className="ok">{t('Install checked by ScrutifAI')}</span> : <span className="warn">{t('Not tested yet, it may fail')}</span>}
+                            {size && <span>{size}</span>}
+                          </div>
+                          <div className="cm-facts">
+                            {p.licence && <small>{t('Licence: {licence}', { licence: p.licence })}</small>}
+                            {p.source && <small>{t('Downloads from {source}', { source: p.source })}</small>}
+                            {needs.length > 0 && <small>{t('Needs {names}', { names: needs.join(', ') })}</small>}
+                          </div>
+                          {at === p.id && said}
+                          <div className="cm-foot">
+                            <a href={list.reportUrl} target="_blank" rel="noopener noreferrer">
+                              {t('Report')}
+                            </a>
                             <span className="cm-side">
                               {state.kind === 'elsewhere' ? (
                                 <small>{t(ELSEWHERE)}</small>
                               ) : state.kind === 'install' ? (
-                                <button type="button" disabled={busy} onClick={(e) => ask(p, e.currentTarget)}>
+                                <button type="button" disabled={busy} className="primary" onClick={(e) => ask(p, e.currentTarget)}>
                                   {t('Install')}
                                 </button>
                               ) : state.kind === 'installed' ? (
@@ -341,12 +406,12 @@ export default function Community({ onThisPc }: { onThisPc: boolean }) {
                                 </>
                               ) : null}
                             </span>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </div>
-                ))}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
               </>
             )}
           </>

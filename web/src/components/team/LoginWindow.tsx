@@ -5,6 +5,11 @@ import { useState } from 'react'
 import { t } from '../../i18n'
 import type { LoginPress, LoginStep } from '../../team'
 
+// The owner's order (2026-12-31): the window says that it is a beta wherever it asks for something.
+function Beta() {
+  return <strong className="team-login-beta">{t('Beta: under development')}</strong>
+}
+
 export function LoginButton({ onAsk }: { onAsk: () => void }) {
   return (
     <button type="button" className="team-pw-btn" onClick={onAsk}>
@@ -43,7 +48,8 @@ export default function LoginBar({ step, site, asking, shared, failed, onOpen, o
       <div className={`team-pw-bar is-ready${bad ? ' is-bad' : ''}`} role="status">
         <p>
           <strong className="team-login-site">{t('Private window: {site}', { site })}</strong>
-          {bad ? t('That did not work. Press Done or Cancel again.') : t('The agent cannot see this window, and it is not recorded. Sign in, then press Done.')}
+          <Beta />{' '}
+          {bad ? t('That did not work. Press Done or Cancel again.') : t('This window is designed to stay hidden from the agent and out of the recording. Sign in, then press Done.')}
         </p>
         <button type="button" className="team-btn is-quiet" disabled={step === 'closing'} onClick={onCancel}>
           {t('Cancel')}
@@ -65,10 +71,11 @@ export default function LoginBar({ step, site, asking, shared, failed, onOpen, o
         }}
       >
         <p>
+          <Beta />{' '}
           <label htmlFor="team-login-url">
             {failed === 'open'
               ? t('Could not open a private window. Check the address and try again.')
-              : t('Which website? It opens in a private window that the agent cannot see.')}
+              : t('Which website? It opens in a private window, designed to stay hidden from the agent.')}
           </label>
         </p>
         <input

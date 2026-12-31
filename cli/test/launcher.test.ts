@@ -246,7 +246,7 @@ test('tree: a team without the experimental choice says nothing of group Leads',
       assert.doesNotMatch(p, /at most 4 computers/);
       assert.doesNotMatch(p, /\{\{[A-Z_]+\}\}/);
     }
-    assert.match(lead.prompt, /at most 3 sub-Leads and 3 workers of your own/);
+    assert.match(lead.prompt, /at most 3 sub-Leads and 3 workers of your own \(6 when the owner asks for more\)/);
     team.stopped_at = new Date().toISOString();
     assert.equal(await done, 0);
   } finally { ctx.cleanup(); await api.close(); }
@@ -295,6 +295,189 @@ test('team --layout turns auto start on, --no-auto-start keeps it off, no layout
     assert.equal(await main(['team', 'Car', '--no-auto-start', '--no-agents'], ctx), 1);
     assert.match(ctx.lines.join('\n'), /--no-auto-start needs --layout/);
     assert.equal(bodies().length, before); // no team made
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+const helperPosts = (api: MockApi, label: string) => api.requests.filter((r) => r.path.endsWith('/agents') && r.body.label === label && 'helpers' in r.body);
+const taskLine = (subtype: string, id: string, more: Record<string, unknown> = {}) => JSON.stringify({ type: 'system', subtype, task_id: id, ...more }) + '\n';
+
+test('team --subagents sends the switch, with or without a layout, and nothing without it', async () => {
+  const { api, ctx } = await setup();
+  try {
+    const bodies = () => api.requests.filter((r) => r.path === '/teams' && r.method === 'POST').map((r) => r.body);
+    assert.equal(await main(['team', 'Car', '--subagents', '--no-agents'], ctx), 0);
+    assert.equal(bodies().at(-1).subagents, true);
+    assert.equal('layout' in bodies().at(-1), false);
+    assert.equal(await main(['team', 'Car', '--layout', '2x3', '--subagents', '--no-agents'], ctx), 0);
+    assert.equal(bodies().at(-1).subagents, true);
+    assert.equal(await main(['team', 'Car', '--no-agents'], ctx), 0);
+    assert.equal('subagents' in bodies().at(-1), false);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('a team with subagents on: a Claude Code member gets the helper type, the hooks and rule 7; a team without gets none', async () => {
+  const { api, ctx } = await setup();
+  try {
+    assert.equal(await runTeam(ctx, { task: 'T', noAgents: true, workers: 1, subagents: true, pollMs: 20 }), 0);
+    assert.equal(await runTeam(ctx, { task: 'T', noAgents: true, workers: 1, pollMs: 20 }), 0);
+    const [on, off] = [...api.state.teams.values()];
+    const privOn = join(ctx.home, '.scrutifai', 'teams', on.id);
+    assert.deepEqual(readdirSync(privOn).sort(), ['agents-lead.json', 'agents-w1.json', 'launch-lead.txt', 'launch-w1.txt', 'mcp-lead.json',
+      'mcp-w1.json', 'place', 'prompt-lead.md', 'prompt-w1.md', 'settings-lead.json', 'settings-w1.json']);
+    const helper = JSON.parse(readFileSync(join(privOn, 'agents-w1.json'), 'utf8')).helper;
+    assert.equal(helper.mcpServers[0]['scrutifai-helper'].headers['X-ScrutifAI-Member'], on.members[1].run_id);
+    assert.equal(helper.mcpServers[0]['scrutifai-helper'].headers['X-ScrutifAI-Helper'], '1');
+    const launch = readFileSync(join(privOn, 'launch-w1.txt'), 'utf8');
+    assert.match(launch, /--agents /);
+    assert.ok(!launch.includes(MOCK_TOKEN));
+    for (const key of ['lead', 'w1']) {
+      const prompt = readFileSync(join(privOn, `prompt-${key}.md`), 'utf8');
+      assert.match(prompt, /^7\. You may start up to 2 subagents at a time with the Agent tool, type `helper`\./m);
+      assert.ok(!prompt.includes('{{HELPERS}}'));
+    }
+    const privOff = join(ctx.home, '.scrutifai', 'teams', off.id);
+    assert.ok(!readdirSync(privOff).some((f) => f.startsWith('agents-') || f.startsWith('settings-')));
+    const plain = readFileSync(join(privOff, 'prompt-w1.md'), 'utf8');
+    assert.ok(!plain.includes('subagent') && !plain.includes('{{HELPERS}}'));
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('the launcher reports an agent\'s running subagents from its log, and that they ended', async () => {
+  const { api, ctx } = await setup();
+  try {
+    const done = runTeam(ctx, { task: 'Find UK grants', subagents: true, pollMs: 20 });
+    await waitFor(() => agentPosts(api, 'Lead').length > 0);
+    const team = [...api.state.teams.values()][0];
+    const log = join(ctx.cwd, '.scrutifai', `team-${team.id}`, 'lead.jsonl');
+    await waitFor(() => beats(api, 'Lead').length > 0);
+    assert.equal(helperPosts(api, 'Lead').length, 0); // no subagent yet: the report is as it always was
+
+    appendFileSync(log, taskLine('task_started', 'a1', { task_type: 'local_agent', subagent_type: 'helper', description: 'helper one' }));
+    await waitFor(() => helperPosts(api, 'Lead').length > 0);
+    assert.deepEqual(helperPosts(api, 'Lead')[0].body, { label: 'Lead', state: 'started', activity: 'thinking', helpers: [{ n: 1, text: 'helper one' }] });
+    appendFileSync(log, taskLine('task_started', 'a2', { task_type: 'local_agent', subagent_type: 'helper', description: 'helper two' }));
+    await waitFor(() => helperPosts(api, 'Lead').at(-1)!.body.helpers.length === 2);
+
+    appendFileSync(log, taskLine('task_notification', 'a1', { status: 'completed' }));
+    await waitFor(() => helperPosts(api, 'Lead').at(-1)!.body.helpers.length === 1);
+    assert.deepEqual(helperPosts(api, 'Lead').at(-1)!.body.helpers, [{ n: 2, text: 'helper two' }]);
+
+    // the log was replaced by a shorter one: nothing of the old one is running any more
+    writeFileSync(log, '');
+    await waitFor(() => helperPosts(api, 'Lead').at(-1)!.body.helpers.length === 0);
+    const n = helperPosts(api, 'Lead').length;
+    const polls = api.requests.filter((r) => r.method === 'GET').length;
+    await waitFor(() => api.requests.filter((r) => r.method === 'GET').length > polls + 5);
+    assert.equal(helperPosts(api, 'Lead').length, n); // an empty list is said once
+
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('a subagent that was stopped gives its place back: the launcher removes the file the limit hook counts', async () => {
+  const { api, ctx } = await setup();
+  try {
+    const done = runTeam(ctx, { task: 'Find UK grants', subagents: true, pollMs: 20 });
+    await waitFor(() => agentPosts(api, 'Lead').length > 0);
+    const team = [...api.state.teams.values()][0];
+    const log = join(ctx.cwd, '.scrutifai', `team-${team.id}`, 'lead.jsonl');
+    const slots = join(ctx.home, '.scrutifai', 'teams', team.id, 'helpers-lead');
+    await waitFor(() => beats(api, 'Lead').length > 0);
+    // As the hook leaves them when a subagent starts. Claude Code runs no stop hook for one that was stopped
+    // (live 2026-12-31, Claude Code 2.1.355), so its file would count as running for two hours.
+    mkdirSync(slots, { recursive: true });
+    for (const id of ['a1', 'a2']) writeFileSync(join(slots, id), '');
+    appendFileSync(log, taskLine('task_started', 'a1', { task_type: 'local_agent', subagent_type: 'helper', description: 'one' })
+      + taskLine('task_started', 'a2', { task_type: 'local_agent', subagent_type: 'helper', description: 'two' }));
+    await waitFor(() => helperPosts(api, 'Lead').at(-1)?.body.helpers.length === 2);
+    assert.deepEqual(readdirSync(slots).sort(), ['a1', 'a2']);
+
+    appendFileSync(log, taskLine('task_updated', 'a1', { patch: { status: 'killed', end_time: 1 } }) + taskLine('task_notification', 'a1', { status: 'stopped' }));
+    await waitFor(() => !existsSync(join(slots, 'a1')));
+    assert.deepEqual(readdirSync(slots), ['a2']); // the one that still runs keeps its place
+
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('an agent that stops with an error while its subagents are listed stays reported as failed', async () => {
+  const { api, ctx } = await setup({ SCRUTIFAI_FAKE_AGENT_MS: '1500', SCRUTIFAI_FAKE_AGENT_EXIT: '3' });
+  try {
+    const done = runTeam(ctx, { task: 'Find UK grants', subagents: true, pollMs: 20 });
+    await waitFor(() => agentPosts(api, 'Lead').length > 0);
+    const team = [...api.state.teams.values()][0];
+    appendFileSync(join(ctx.cwd, '.scrutifai', `team-${team.id}`, 'lead.jsonl'), taskLine('task_started', 'a1', { task_type: 'local_agent', description: 'helper one' }));
+    await waitFor(() => helperPosts(api, 'Lead').length > 0);
+    // what the agent's tool wrote before it stopped: an error that starting again does not cure
+    appendFileSync(join(ctx.cwd, '.scrutifai', `team-${team.id}`, 'lead.err.log'), 'usage limit reached\n');
+    const all = () => api.requests.filter((r) => r.path.endsWith('/agents') && r.body.label === 'Lead');
+    await waitFor(() => all().some((r) => r.body.state === 'failed'));
+    const polls = api.requests.filter((r) => r.method === 'GET').length;
+    await waitFor(() => api.requests.filter((r) => r.method === 'GET').length > polls + 5);
+    // ScrutifAI clears the list itself when an agent is reported failed: a later "started" would hide the failure
+    assert.equal(all().at(-1)!.body.state, 'failed');
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('an agent that ends by itself while its subagents are listed: the list is cleared once, with no Thinking', async () => {
+  const { api, ctx } = await setup({ SCRUTIFAI_FAKE_AGENT_MS: '1500' });
+  try {
+    const done = runTeam(ctx, { task: 'Find UK grants', subagents: true, pollMs: 20 });
+    await waitFor(() => agentPosts(api, 'Lead').length > 0);
+    const team = [...api.state.teams.values()][0];
+    appendFileSync(join(ctx.cwd, '.scrutifai', `team-${team.id}`, 'lead.jsonl'), taskLine('task_started', 'a1', { task_type: 'local_agent', description: 'helper one' }));
+    await waitFor(() => helperPosts(api, 'Lead').length > 0);
+    await waitFor(() => helperPosts(api, 'Lead').at(-1)!.body.helpers.length === 0, 5000);
+    assert.deepEqual(helperPosts(api, 'Lead').at(-1)!.body, { label: 'Lead', state: 'started', helpers: [] });
+    const n = helperPosts(api, 'Lead').length;
+    const polls = api.requests.filter((r) => r.method === 'GET').length;
+    await waitFor(() => api.requests.filter((r) => r.method === 'GET').length > polls + 5);
+    assert.equal(helperPosts(api, 'Lead').length, n);
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('the launcher never reports more subagents than ScrutifAI takes', async () => {
+  const { api, ctx } = await setup();
+  try {
+    const done = runTeam(ctx, { task: 'Find UK grants', subagents: true, pollMs: 20 });
+    await waitFor(() => agentPosts(api, 'Lead').length > 0);
+    const team = [...api.state.teams.values()][0];
+    let lines = '';
+    for (let i = 1; i <= 10; i++) lines += taskLine('task_started', `t${i}`, { task_type: 'local_agent', description: 'y'.repeat(3000) });
+    appendFileSync(join(ctx.cwd, '.scrutifai', `team-${team.id}`, 'lead.jsonl'), lines);
+    await waitFor(() => helperPosts(api, 'Lead').length > 0);
+    for (const post of helperPosts(api, 'Lead')) {
+      assert.ok(post.body.helpers.length <= 8);
+      for (const h of post.body.helpers) assert.ok(h.n <= 8 && h.text.length <= 200);
+    }
+    assert.equal(helperPosts(api, 'Lead').at(-1)!.body.helpers.length, 8);
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
+  } finally { ctx.cleanup(); await api.close(); }
+});
+
+test('subagent lines that were in the log before the agent started are not read', async () => {
+  const { api, ctx } = await setup();
+  try {
+    // The mock gives its first team this id; the launcher adds to an agent's log, it never empties it.
+    const logDir = join(ctx.cwd, '.scrutifai', 'team-00000000-0000-4000-8000-000000000001');
+    mkdirSync(logDir, { recursive: true });
+    writeFileSync(join(logDir, 'lead.jsonl'), taskLine('task_started', 'old', { task_type: 'local_agent', description: 'from the last start' }));
+    const done = runTeam(ctx, { task: 'Find UK grants', subagents: true, pollMs: 20 });
+    await waitFor(() => beats(api, 'Lead').length > 0);
+    const team = [...api.state.teams.values()][0];
+    assert.equal(team.id, '00000000-0000-4000-8000-000000000001');
+    appendFileSync(join(logDir, 'lead.jsonl'), taskLine('task_started', 'new', { task_type: 'local_agent', description: 'this start' }));
+    await waitFor(() => helperPosts(api, 'Lead').length > 0);
+    assert.deepEqual(helperPosts(api, 'Lead')[0].body.helpers, [{ n: 1, text: 'this start' }]);
+    team.stopped_at = new Date().toISOString();
+    assert.equal(await done, 0);
   } finally { ctx.cleanup(); await api.close(); }
 });
 

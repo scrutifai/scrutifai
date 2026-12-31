@@ -207,6 +207,19 @@ test('tree edges: one connector line per member with a parent on the page', () =
   assert.deepEqual(xy(edges[0]), ['500,200', '500,215', '250,215', '250,230'])
 })
 
+test('six workers: a line to the second row runs down the gap beside the screens above it, not through them', () => {
+  // the Lead over two rows of three: W4 is under W1, its line leaves the shared line at 97 and enters at its side
+  const x: Record<string, number> = { W1: 100, W2: 200, W3: 300, W4: 50, W5: 150 }
+  const geo: TreeGeo = {
+    port: () => ({ x: 200, y: 80 }),
+    top: (c) => ({ x: x[c], y: c > 'W3' ? 230 : 114 }),
+    via: (c) => (c > 'W3' ? { x: x[c] - 3, y: 97 } : null),
+  }
+  assert.deepEqual(xy(treePath('Lead', 'W4', geo)), ['200,80', '200,97', '47,97', '47,230', '50,230'])
+  assert.deepEqual(xy(treePath('W5', 'W1', geo)), ['150,230', '147,230', '147,97', '200,97', '100,97', '100,114'])
+  assert.deepEqual(xy(treePath('Lead', 'W1', geo)), ['200,80', '200,97', '100,97', '100,114'])
+})
+
 test('third level: a group Lead hangs under its sub-Lead, its workers under it, in the sub-Lead group colour', () => {
   assert.equal(treeParent('L1·G1'), 'L1')
   assert.equal(treeParent('L1·G2·W3'), 'L1·G2')

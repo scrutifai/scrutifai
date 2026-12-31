@@ -7,6 +7,7 @@ import {
   ADD_KIND,
   DOWNLOAD_URL,
   ELSEWHERE,
+  EVERYTHING,
   GET_IT,
   LIST_PATH,
   LIST_URL,
@@ -16,12 +17,14 @@ import {
   NO_AUTHOR,
   OUT_OF_DATE,
   REPORT_URL,
+  SORTS,
   TAKEN_OFF,
   TAKEN_OFF_NO_REASON,
+  TONES,
   WARNING,
   addPayload,
   askList,
-  groupsOf,
+  categoriesOf,
   installPack,
   installPayload,
   listOf,
@@ -29,9 +32,13 @@ import {
   removePack,
   removePayload,
   rowState,
+  shownPacks,
+  starsText,
   takenOffHere,
   takenOffLine,
+  tileOf,
   warningLine,
+  type Choice,
 } from './community.ts'
 
 // The Community page (pages/Community.tsx): what it reads from the server (GET /community-packs,
@@ -80,7 +87,7 @@ test('listOf reads the server\'s answer', () => {
   assert.deepEqual(l.packs.map((p) => p.id), ['ledger', 'taskwarrior', 'zim'])
   assert.deepEqual(l.packs[0], {
     id: 'ledger', name: 'Ledger', summary: 'Keep accounts in a text file.', category: 'Business and planning', version: '3.4.1', sizeMb: 12,
-    licence: 'MIT', source: 'Debian 13 (deb.debian.org)', author: 'book-keeper', tested: true, needs: [], apps: ['Ledger'],
+    licence: 'MIT', source: 'Debian 13 (deb.debian.org)', author: 'book-keeper', stars: null, tested: true, needs: [], apps: ['Ledger'],
   })
   assert.deepEqual(l.packs[1].needs, ['ledger', 'gimp', 'not-listed'])
   assert.deepEqual(l.removed, [{ id: 'bad-pack', reason: 'It sent files to another server.' }])
@@ -110,7 +117,7 @@ test('listOf drops anything that is not a program, and never breaks on an answer
   assert.equal(odd.stale, false)
   assert.deepEqual(odd.packs.map((p) => p.id), ['ok', 'long'])
   assert.deepEqual(odd.packs[0], {
-    id: 'ok', name: 'Ok', summary: '', category: 'Other', version: '', sizeMb: 0, licence: '', source: '', author: '', tested: false, needs: [], apps: ['Ok app'],
+    id: 'ok', name: 'Ok', summary: '', category: 'Other', version: '', sizeMb: 0, licence: '', source: '', author: '', stars: null, tested: false, needs: [], apps: ['Ok app'],
   })
   assert.deepEqual([odd.packs[1].name.length, odd.packs[1].summary.length, odd.packs[1].needs, odd.packs[1].author], [60, 200, ['a', 'c'], ''])
   // a program the list took off is never a row, whatever else the answer says
@@ -125,7 +132,7 @@ test('listOf drops anything that is not a program, and never breaks on an answer
 test('the page takes nothing from the answer but what a row shows: no file list, no hash', () => {
   const l = listOf({ ...ANSWER, token: 'scr_x', packs: [{ ...ANSWER.packs[0], files: [{ path: 'install.sh', sha256: 'a'.repeat(64), size: 1 }], path: 'C:/x' }] })!
   assert.deepEqual(Object.keys(l).sort(), ['available', 'listUrl', 'packs', 'removed', 'reportUrl', 'stale'])
-  assert.deepEqual(Object.keys(l.packs[0]).sort(), ['apps', 'author', 'category', 'id', 'licence', 'name', 'needs', 'sizeMb', 'source', 'summary', 'tested', 'version'])
+  assert.deepEqual(Object.keys(l.packs[0]).sort(), ['apps', 'author', 'category', 'id', 'licence', 'name', 'needs', 'sizeMb', 'source', 'stars', 'summary', 'tested', 'version'])
 })
 
 test('askList asks the server once, and gives nothing when the server cannot be asked', async () => {
@@ -140,20 +147,38 @@ test('askList asks the server once, and gives nothing when the server cannot be 
   assert.equal(await askList(async <T>() => '<html>' as T), null)
 })
 
-test('groupsOf: the programs by category in the server\'s order, and a search over name, summary and author', () => {
-  const packs = listOf(ANSWER)!.packs
-  const ids = (q: string) => groupsOf(packs, q).map((g) => [g.category, g.packs.map((p) => p.id)])
-  assert.deepEqual(ids(''), [['Business and planning', ['ledger', 'taskwarrior']], ['Writing', ['zim']]])
-  assert.deepEqual(ids('  TASK '), [['Business and planning', ['taskwarrior']]])
-  // the summary and the author are searched too, every word must be there, in any order
-  assert.deepEqual(ids('file text accounts'), [['Business and planning', ['ledger']]])
-  assert.deepEqual(ids('book-keeper'), [['Business and planning', ['ledger']]])
-  assert.deepEqual(ids('does things'), [['Business and planning', ['taskwarrior']]])
-  assert.deepEqual(ids('nothing like this'), [])
-  // the category is not searched: "planning" is in no name, summary or author
-  assert.deepEqual(ids('planning'), [])
+test('listOf: the stars of a program are a whole number, or not known', () => {
+  const stars = (v: unknown) => listOf({ ...ANSWER, packs: [entry('x', 'X', 'Writing', v === undefined ? {} : { stars: v })] })!.packs[0].stars
+  assert.equal(stars(38210), 38210)
+  assert.equal(stars(0), 0)
+  for (const v of [undefined, null, '38210', -1, 1.5, NaN, true, [3]]) assert.equal(stars(v), null, String(v))
+})
+
+test('starsText: a number of stars as a box shows it', () => {
+  assert.deepEqual([0, 7, 999, 1000, 1249, 1250, 38210, 99949, 99950, 120400, 999499, 999500, 1240000].map(starsText),
+    ['0', '7', '999', '1k', '1.2k', '1.3k', '38.2k', '99.9k', '100k', '120k', '999k', '1M', '1.2M'])
+})
+
+test('categoriesOf: each category of the list once, with its number of programs, in the server\'s order', () => {
+  assert.deepEqual(categoriesOf(listOf(ANSWER)!.packs), [{ category: 'Business and planning', count: 2 }, { category: 'Writing', count: 1 }])
   // a program with no category is under Other
-  assert.deepEqual(groupsOf(listOf({ ...ANSWER, packs: [entry('x', 'X', '')] })!.packs, '').map((g) => g.category), ['Other'])
+  assert.deepEqual(categoriesOf(listOf({ ...ANSWER, packs: [entry('x', 'X', '')] })!.packs), [{ category: 'Other', count: 1 }])
+  assert.deepEqual(categoriesOf([]), [])
+})
+
+test('tileOf: the first letter or digit of the name, on a colour that stays with the id', () => {
+  assert.equal(tileOf({ id: 'drawio', name: 'draw.io' }).letter, 'D')
+  assert.equal(tileOf({ id: 'x', name: '7-Zip' }).letter, '7')
+  assert.equal(tileOf({ id: 'x', name: ' (beta) çizim' }).letter, 'B')
+  assert.equal(tileOf({ id: 'x', name: '...' }).letter, '?')
+  assert.equal(tileOf({ id: 'duckdb', name: 'DuckDB' }).tone, tileOf({ id: 'duckdb', name: 'Another name' }).tone)
+  const css = read('./o1.css')
+  for (const id of ['beads', 'calibre', 'drawio', 'duckdb', 'hledger', 'a', '9']) {
+    const { tone } = tileOf({ id, name: id })
+    assert.ok(Number.isInteger(tone) && tone >= 0 && tone < TONES, id)
+  }
+  // every colour is in the stylesheet
+  for (let tone = 0; tone < TONES; tone++) assert.ok(css.includes(`.cm-tile[data-tone='${tone}'] `), String(tone))
 })
 
 // ---- this PC --------------------------------------------------------------------------------------------------------------
@@ -169,6 +194,39 @@ const BLENDER = pcPack('blender', 'Blender', { chosen: true, installed: true })
 const community = (id: string, name: string, more: Record<string, unknown> = {}) => pcPack(id, name, { community: true, author: 'some-github-login', ...more })
 // This PC has GIMP and Blender, and Taskwarrior from the community list.
 const HERE = pcStatus([BLENDER, GIMP, community('taskwarrior', 'Taskwarrior', { chosen: true, installed: true })])
+
+test('shownPacks: the search over name, summary and author, the category, the two filters and the order', () => {
+  const packs = listOf(ANSWER)!.packs
+  const ids = (part: Partial<Choice>, status: ProgramsStatus | null = null) => shownPacks(packs, { ...EVERYTHING, ...part }, status).map((p) => p.id)
+  assert.deepEqual(ids({}), ['ledger', 'taskwarrior', 'zim'])
+  assert.deepEqual(ids({ query: '  TASK ' }), ['taskwarrior'])
+  // the summary and the author are searched too, every word must be there, in any order
+  assert.deepEqual(ids({ query: 'file text accounts' }), ['ledger'])
+  assert.deepEqual(ids({ query: 'book-keeper' }), ['ledger'])
+  assert.deepEqual(ids({ query: 'does things' }), ['taskwarrior'])
+  assert.deepEqual(ids({ query: 'nothing like this' }), [])
+  // the category is not searched, it has its own buttons: "planning" is in no name, summary or author
+  assert.deepEqual(ids({ query: 'planning' }), [])
+  assert.deepEqual(ids({ category: 'Writing' }), ['zim'])
+  assert.deepEqual(ids({ category: 'Business and planning' }), ['ledger', 'taskwarrior'])
+  assert.deepEqual(ids({ category: 'Writing', query: 'ledger' }), [])
+  assert.deepEqual(ids({ testedOnly: true }), ['ledger'])
+  // only what this PC has from the community list. A PC that has not answered has nothing
+  assert.deepEqual(ids({ installedOnly: true }, HERE), ['taskwarrior'])
+  assert.deepEqual(ids({ installedOnly: true }), [])
+  // by size, a program whose size was not measured last both ways
+  assert.deepEqual(ids({ sort: 'small' }), ['ledger', 'zim', 'taskwarrior'])
+  assert.deepEqual(ids({ sort: 'large' }), ['zim', 'ledger', 'taskwarrior'])
+  // by name whatever the case, and the list itself is left as it was
+  const mixed = listOf({ ...ANSWER, packs: [entry('zim', 'Zim', 'Writing'), entry('hledger', 'hledger', 'Writing'), entry('beads', 'Beads', 'Writing')] })!.packs
+  assert.deepEqual(shownPacks(mixed, EVERYTHING, null).map((p) => p.id), ['beads', 'hledger', 'zim'])
+  assert.deepEqual(mixed.map((p) => p.id), ['zim', 'hledger', 'beads'])
+  // by stars, the most first, a program with no count last, and the name settles equal counts
+  const starred = listOf({ ...ANSWER, packs: [entry('a', 'A', 'W'), entry('b', 'B', 'W', { stars: 5 }), entry('c', 'C', 'W', { stars: 900 }), entry('d', 'D', 'W', { stars: 0 }), entry('e', 'E', 'W', { stars: 5 })] })!.packs
+  assert.deepEqual(shownPacks(starred, { ...EVERYTHING, sort: 'stars' }, null).map((p) => p.id), ['c', 'b', 'e', 'd', 'a'])
+  assert.deepEqual(SORTS.map((x) => [x.id, x.label]), [['name', 'Name'], ['stars', 'Most stars'], ['small', 'Smallest first'], ['large', 'Largest first']])
+  assert.deepEqual(EVERYTHING, { query: '', category: '', testedOnly: false, installedOnly: false, sort: 'name' })
+})
 
 test('rowState: what the end of a row holds, from the program, what this PC has, and whether this is that PC', () => {
   const ledger = { id: 'ledger' }
@@ -372,26 +430,62 @@ test('the states: loading, a list that cannot be reached, an old list, an empty 
   assert.match(PAGE, /!list \|\| !list\.available \? \(\s*<>\s*<p className="pr-muted" role="status">\s*\{t\(NOT_REACHED\)\}\s*<\/p>\s*<button type="button" [^>]*onClick=\{listAgain\}>\s*\{t\('Try again'\)\}/)
   assert.match(PAGE, /\{list\.stale && <p className="pr-muted">\{t\(OUT_OF_DATE\)\}<\/p>\}/)
   assert.match(PAGE, /list\.packs\.length === 0 \? \(\s*<p className="pr-empty">\{t\(NONE_YET\)\}<\/p>/)
-  assert.match(PAGE, /\{groups\.length === 0 && <p className="pr-empty">\{t\('No program matches your search\.'\)\}<\/p>\}/)
+  assert.match(PAGE, /\{boxes\.length === 0 && <p className="pr-empty">\{t\('No program matches your search\.'\)\}<\/p>\}/)
   assert.match(PAGE, /askList\(api\)/)
 })
 
-test('a row shows what the list says about a program, and a Report link', () => {
-  assert.match(PAGE, /<strong>\{p\.name\}<\/strong>\s*<small>\{t\('by \{author\}', \{ author: p\.author \|\| t\(NO_AUTHOR\) \}\)\}<\/small>\s*<small>\{p\.summary\}<\/small>/)
-  assert.match(PAGE, /sizeText\(p\.sizeMb\),/) // nothing for a size of 0
-  assert.match(PAGE, /p\.licence && t\('Licence: \{licence\}', \{ licence: p\.licence \}\)/)
-  assert.match(PAGE, /p\.source && t\('Downloads from \{source\}', \{ source: p\.source \}\)/)
-  assert.match(PAGE, /\{!p\.tested && <small>\{t\('Not tested yet, it may fail'\)\}<\/small>\}/)
+test('above the boxes: the search, the order, the filters, a button for each category, and how many are shown', () => {
+  assert.match(PAGE, /const \[choice, setChoice\] = useState<Choice>\(EVERYTHING\)/)
+  assert.match(PAGE, /const cats = list \? categoriesOf\(list\.packs\) : \[\]/)
+  assert.match(PAGE, /const boxes = list \? shownPacks\(list\.packs, choice, status\) : \[\]/)
+  assert.match(PAGE, /<input\s*type="search"\s*value=\{choice\.query\}\s*onChange=\{\(e\) => choose\(\{ query: e\.target\.value \}\)\}\s*placeholder=\{t\('Search programs'\)\}\s*aria-label=\{t\('Search programs'\)\}/)
+  assert.match(PAGE, /<span>\{t\('Sort by'\)\}<\/span>\s*<select value=\{choice\.sort\} onChange=\{\(e\) => choose\(\{ sort: e\.target\.value as Sort \}\)\}>\s*\{SORTS\.map\(\(s\) => \(\s*<option key=\{s\.id\} value=\{s\.id\}>\s*\{t\(s\.label\)\}/)
+  // the two boxes to tick stand after "Show only", and each says in full what it keeps
+  assert.match(PAGE, /<div className="cm-only" role="group" aria-label=\{t\('Show only'\)\}>\s*<span>\{t\('Show only'\)\}<\/span>/)
+  assert.match(PAGE, /<input type="checkbox" checked=\{choice\.testedOnly\} onChange=\{\(e\) => choose\(\{ testedOnly: e\.target\.checked \}\)\} \/>\s*\{t\('Install checked by ScrutifAI'\)\}/)
+  // "Installed on this PC" is there only once this PC has said what it has
+  assert.match(PAGE, /\{status\?\.available && \(\s*<label className="cm-check">\s*<input type="checkbox" checked=\{choice\.installedOnly\} onChange=\{\(e\) => choose\(\{ installedOnly: e\.target\.checked \}\)\} \/>\s*\{t\('Installed on this PC'\)\}/)
+  // the category buttons say which one is on, and All shows every program again
+  assert.match(PAGE, /<div className="cm-chips" role="group" aria-label=\{t\('Categories'\)\}>\s*<button type="button" aria-pressed=\{choice\.category === ''\} onClick=\{\(\) => choose\(\{ category: '' \}\)\}>\s*\{t\('All'\)\} <span>\{list\.packs\.length\}<\/span>/)
+  assert.match(PAGE, /<button type="button" key=\{c\.category\} aria-pressed=\{choice\.category === c\.category\} onClick=\{\(\) => choose\(\{ category: c\.category \}\)\}>\s*\{t\(c\.category\)\} <span>\{c\.count\}<\/span>/)
+  assert.match(PAGE, /<p className="pr-muted cm-count" role="status">\s*\{t\('\{shown\} of \{count\} programs', \{ shown: boxes\.length, count: list\.packs\.length \}\)\}/)
+})
+
+test('a box shows what the list says about a program, and a Report link', () => {
+  assert.match(PAGE, /\{boxes\.length > 0 && \(\s*<ul className="cm-grid">\s*\{boxes\.map\(\(p\) => \{/)
+  // the square has the first letter of the name, never a picture: the list gives no logo and the page loads none
+  assert.match(PAGE, /const tile = tileOf\(p\)/)
+  assert.match(PAGE, /<span className="cm-tile" data-tone=\{tile\.tone\} aria-hidden="true">\s*\{tile\.letter\}/)
+  assert.doesNotMatch(PAGE, /<img\b|<svg\b|background-image/)
+  assert.match(PAGE, /<strong>\{p\.name\}<\/strong>\s*<small>\{t\('by \{author\}', \{ author: p\.author \|\| t\(NO_AUTHOR\) \}\)\}<\/small>/)
+  // the top corner: the stars of the program's own project on GitHub, and nothing when they are not known. The
+  // version is not shown
+  assert.match(PAGE, /\{p\.stars !== null && \(\s*<span className="cm-stars" role="img" aria-label=\{t\('\{stars\} stars on GitHub', \{ stars: p\.stars \}\)\} title=\{t\('\{stars\} stars on GitHub', \{ stars: p\.stars \}\)\}>\s*<b aria-hidden="true">★<\/b>\s*\{starsText\(p\.stars\)\}/)
+  assert.doesNotMatch(PAGE, /p\.version/)
+  assert.match(PAGE, /<p className="cm-sum">\{p\.summary\}<\/p>/)
+  // the small labels: the category, install checked or not, and the size (nothing for a size of 0). The label says
+  // what was checked, the install: the notice on top says nobody checked a program for safety
+  assert.match(PAGE, /<span>\{t\(p\.category\)\}<\/span>\s*\{p\.tested \? <span className="ok">\{t\('Install checked by ScrutifAI'\)\}<\/span> : <span className="warn">\{t\('Not tested yet, it may fail'\)\}<\/span>\}\s*\{size && <span>\{size\}<\/span>\}/)
+  assert.match(PAGE, /const size = sizeText\(p\.sizeMb\)/)
+  assert.match(PAGE, /\{p\.licence && <small>\{t\('Licence: \{licence\}', \{ licence: p\.licence \}\)\}<\/small>\}/)
+  assert.match(PAGE, /\{p\.source && <small>\{t\('Downloads from \{source\}', \{ source: p\.source \}\)\}<\/small>\}/)
   assert.match(PAGE, /\{needs\.length > 0 && <small>\{t\('Needs \{names\}', \{ names: needs\.join\(', '\) \}\)\}<\/small>\}/)
   assert.match(PAGE, /<a href=\{list\.reportUrl\} target="_blank" rel="noopener noreferrer">\s*\{t\('Report'\)\}/)
+  // the PC's lines show in the box they are about
+  assert.match(PAGE, /\{at === p\.id && said\}/)
   // other people's words are text, never markup
   assert.doesNotMatch(PAGE, /dangerouslySetInnerHTML|innerHTML/)
+  // the boxes and the line above them have their classes in the stylesheet, and the old rows are gone
+  const css = read('./o1.css')
+  for (const cls of ['.cm-board ', '.cm-tools ', '.cm-sort ', '.cm-check ', '.cm-chips ', '.cm-grid ', '.cm-card ', '.cm-head ', '.cm-tile ', '.cm-title ', '.cm-stars ', '.cm-only ', '.cm-sum ', '.cm-tags ', '.cm-facts ', '.cm-foot ']) assert.ok(css.includes(cls), cls)
+  assert.doesNotMatch(css, /\.cm-list\b/)
+  assert.doesNotMatch(PAGE, /cm-list|pr-row-main|pr-panel/)
 })
 
 test('buttons only on the PC that runs ScrutifAI, from rowState, and all of them off while a set-up is under way', () => {
   assert.match(PAGE, /const state = rowState\(p, status, onThisPc\)/)
   assert.match(PAGE, /state\.kind === 'elsewhere' \? \(\s*<small>\{t\(ELSEWHERE\)\}<\/small>/)
-  assert.match(PAGE, /state\.kind === 'install' \? \(\s*<button type="button" disabled=\{busy\} onClick=\{\(e\) => ask\(p, e\.currentTarget\)\}>\s*\{t\('Install'\)\}/)
+  assert.match(PAGE, /state\.kind === 'install' \? \(\s*<button type="button" disabled=\{busy\} className="primary" onClick=\{\(e\) => ask\(p, e\.currentTarget\)\}>\s*\{t\('Install'\)\}/)
   assert.match(PAGE, /state\.failed \? t\('Could not be installed last time'\) : t\('Installed'\)/)
   assert.match(PAGE, /const busy = working \|\| Boolean\(status\?\.building\)/)
   // Install, Remove in a row, Remove in a warning row: each is off while the PC works
@@ -459,6 +553,17 @@ const OWN = [
   'Licence: {licence}',
   'Downloads from {source}',
   'Needs {names}',
+  'All',
+  'Categories',
+  'Show only',
+  'Install checked by ScrutifAI',
+  'Installed on this PC',
+  'Name',
+  'Most stars',
+  'Smallest first',
+  'Largest first',
+  '{shown} of {count} programs',
+  '{stars} stars on GitHub',
   'Install',
   'Install anyway',
   'Install {name}?',
@@ -467,7 +572,7 @@ const OWN = [
   '{name} was taken off the community list. Remove it unless you trust it.',
 ]
 const SHARED = [
-  'Loading…', 'Try again', 'Cancel', 'Remove', 'Report', 'Installed', 'Could not be installed last time', 'Not tested yet, it may fail', 'Search programs',
+  'Loading…', 'Try again', 'Cancel', 'Remove', 'Report', 'Installed', 'Could not be installed last time', 'Not tested yet, it may fail', 'Search programs', 'Sort by',
   'No program matches your search.', 'Asking this PC…', 'Other', 'Computers that are running now keep the programs they started with.',
   'This downloads a lot and can take a long time. You can leave this page open.', 'The programs are being set up now.', 'That did not work. Try again.',
 ]
@@ -486,7 +591,7 @@ test('every sentence the page shows through t() is in the list, so it is transla
   assert.deepEqual(shown.filter((s) => !STRINGS.includes(s)), [])
   // every other t() takes a constant of the logic files, a sentence of the PC, or a category of the list
   const others = [...PAGE.matchAll(/\bt\(([A-Za-z_.]+)[,)]/g)].map((m) => m[1])
-  assert.deepEqual([...new Set(others)].sort(), ['ELSEWHERE', 'GET_IT', 'KEEP', 'LONG_NOTE', 'NONE_YET', 'NOTICE', 'NOT_REACHED', 'NO_AUTHOR', 'OUT_OF_DATE', 'ended.text', 'g.category', 'gone.text', 'line', 'line.text', 'reason.text'])
+  assert.deepEqual([...new Set(others)].sort(), ['ELSEWHERE', 'GET_IT', 'KEEP', 'LONG_NOTE', 'NONE_YET', 'NOTICE', 'NOT_REACHED', 'NO_AUTHOR', 'OUT_OF_DATE', 'c.category', 'ended.text', 'gone.text', 'line', 'line.text', 'p.category', 'reason.text', 's.label'])
 })
 
 test('the page\'s own words are plain: none of the words a person should not need', () => {

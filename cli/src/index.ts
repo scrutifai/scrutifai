@@ -95,6 +95,8 @@ Usage: npx scrutifai [command]
                         like 2x1x2x3 (21 computers). Not tested at this size yet. Every member is an AI agent that
                         uses your own AI subscription, and a team never has more computers than your PC runs at once.
       --no-auto-start   With --layout: you press Start workers for each proposal instead.
+      --subagents       Each Claude Code agent of the team may start up to 2 subagents. They work on their agent's
+                        computer, get none of their own, and use your AI subscription too.
       --attach <id>     Start agents for the workers of a team that already exists.
                         With --model, also for its Lead when no agent runs for it.
       --continue <id>   Start a stopped team again: its computers with their files, its chat, and its agents.
@@ -218,7 +220,7 @@ export async function main(argv: string[], ctx: Ctx, o: { signal?: AbortSignal;
         tool: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'with-token': { type: 'boolean' },
         name: { type: 'string' }, workers: { type: 'string' }, model: { type: 'string' }, attach: { type: 'string' },
         continue: { type: 'string' },
-        'no-agents': { type: 'boolean' }, gpu: { type: 'boolean' }, layout: { type: 'string' }, 'no-auto-start': { type: 'boolean' }, team: { type: 'string' }, label: { type: 'string' },
+        'no-agents': { type: 'boolean' }, gpu: { type: 'boolean' }, layout: { type: 'string' }, 'no-auto-start': { type: 'boolean' }, subagents: { type: 'boolean' }, team: { type: 'string' }, label: { type: 'string' },
         api: { type: 'string' },
         place: { type: 'string' },
         port: { type: 'string' }, slots: { type: 'string' }, certs: { type: 'string' }, force: { type: 'boolean' },
@@ -389,7 +391,7 @@ export async function main(argv: string[], ctx: Ctx, o: { signal?: AbortSignal;
         if (v['no-auto-start'] && !v.layout) throw new Error('--no-auto-start needs --layout: without a layout, auto start is off anyway');
         return await runTeam(ctx, { task: pos.slice(1).join(' '), name: v.name, workers, model: v.model, attach: v.attach,
           noAgents: Boolean(v['no-agents']), gpu: Boolean(v.gpu), layout: v.layout ? parseLayout(v.layout) : undefined,
-          autoStart: !v['no-auto-start'],
+          autoStart: !v['no-auto-start'], subagents: Boolean(v.subagents),
           signal: o.signal });
       }
       case 'worker': {

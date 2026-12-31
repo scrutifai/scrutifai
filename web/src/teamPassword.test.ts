@@ -40,11 +40,12 @@ test('a stopped agent is not shown as working', () => {
 })
 
 const src = readFileSync(new URL('./components/team/PasswordPause.tsx', import.meta.url), 'utf8')
-const STRINGS = [...src.matchAll(/\bt\('((?:[^'\\]|\\.)*)'/g)].map(([, k]) => k)
+const STRINGS = [...src.matchAll(/\bt\((?:'((?:[^'\\]|\\.)*)'|"([^"]*)")/g)].map(([, single, double]) => single ?? double)
 
 test('the button says what the Acceptable Use Policy says', () => {
   for (const k of ['Pause recording and enter password', 'Password entered']) assert.ok(STRINGS.includes(k), k)
-  assert.ok(STRINGS.some((k) => k.startsWith('Recording paused')))
+  // the pause does not stop a program that was already running, and the owner is told so
+  assert.ok(STRINGS.some((k) => /^Recording paused\. .*could still read what you type/.test(k)))
 })
 
 for (const lang of ['ar-PS', 'ar-SD', 'so', 'tr', 'ur']) {

@@ -25,6 +25,14 @@ export function isOpenPage(addon: WebAddon, path: string, onThisPc = true): bool
   return OPEN_NAV.some((n) => n.to === path) && (addon.nav ?? []).some((n) => n.to === path) && shownHere(path, onThisPc)
 }
 
+// The app bar's Upgrade button (components/o1/AppNav.tsx): the page it leads to, or null for no button. The add-on
+// names the page (addon.upgrade): without it there is no button. There is none on the page it leads to, and none
+// while nobody is signed in: the bar's filled button is then Sign in.
+export function upgradeTo(addon: WebAddon, path: string, signedIn = true): string | null {
+  const to = addon.upgrade?.to
+  return to && signedIn && path !== to ? to : null
+}
+
 // The app bar's entries: the core pages, then the add-on's.
 export function navItems(addon: WebAddon, onThisPc = true): NavItem[] {
   return [...CORE_NAV, ...(addon.nav ?? []).filter((n) => shownHere(n.to, onThisPc))]

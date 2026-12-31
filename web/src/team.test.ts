@@ -460,5 +460,5 @@ test('in a narrow window the team page keeps its pages, in a menu', () => {
   assert.equal(nav.split('{links}').length - 1, 2)
   // hidden by itself, and shown exactly where the row is hidden
   assert.match(css, /\n\.team-nav-menu \{ display: none;/)
-  assert.match(css, /@media \(max-width: 1500px\) \{\n  \.team-nav \{ display: none; \}\n  \.team-nav-menu \{ display: block; \}\n\}/)
+  assert.match(css, /@media \(max-width: 1720px\) \{\n  \.team-nav \{ display: none; \}\n  \.team-nav-menu \{ display: block; \}\n\}/)
 })

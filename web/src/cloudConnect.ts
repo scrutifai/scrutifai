@@ -13,6 +13,10 @@ export const CLOUD_ENTRY = 'scrutifai-cloud'
 export const SERVERS_WEB = 'https://app.scrutifai.com'
 /** Where the plans for the computers on the servers are shown and bought. Nothing is paid for in this app. */
 export const PLANS_URL = `${SERVERS_WEB}/plan`
+/** Enterprise is asked for by email: the page's Talk to us link opens a new message to us. */
+export const ENTERPRISE_MAIL = 'mailto:support@scrutifai.com?subject=ScrutifAI%20Enterprise'
+/** Startup is not on sale yet (Coming soon): it is asked for by email too. */
+export const STARTUP_MAIL = 'mailto:support@scrutifai.com?subject=ScrutifAI%20Startup'
 /** The words the command line puts before the sign-in link in its line (cli/src/helper_cloud.ts LINK_LEAD). */
 export const LINK_LEAD = 'If no page opened, open this link:'
 

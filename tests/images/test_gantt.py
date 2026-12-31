@@ -7,6 +7,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -400,6 +401,143 @@ def test_open_shows_a_sample_when_there_is_no_board(gantt, tmp_path, monkeypatch
     with pytest.raises(gantt.Fail):
         gantt.run(["open", "--dir", str(tmp_path / "none")])
     assert not (tmp_path / "none").exists()
+
+
+def test_a_very_long_plan_is_drawn_and_exported(gantt, board, tmp_path):
+    """Eight tasks of 6000 minutes for one worker: one column is a day, and the export stopped with an error."""
+    tasks = [{"id": f"T{n}", "name": f"Part {n}", "owner": "W1", "needs": [], "serves": ["R1", "R2"], "est_min": 6000}
+             for n in range(1, 9)]
+    board.plan("22:35", {**PLAN, "tasks": tasks})
+    assert gantt.live_sheets(board.state, gantt_now(board, "22:36"))
+    out = tmp_path / "long.xlsx"
+    board.do("22:36", "export", str(out))
+    assert out.stat().st_size > 0
+
+
+def test_a_task_put_back_in_the_plan_starts_a_new_round(board):
+    board.plan("22:35", PLAN)
+    board.do("22:36", "start", "T1")
+    without = {**PLAN, "tasks": [{**t, "needs": []} for t in PLAN["tasks"][1:]]}
+    board.plan("22:40", without)
+    board.plan("22:50", PLAN)
+    board.do("22:55", "start", "T1")
+    board.do("23:05", "reported", "T1", "prices.csv")
+    board.do("23:06", "checked", "T1", "8 rows")
+    rounds = board.runs()["T1"].rounds
+    assert [r["result"] for r in rounds] == ["dropped", "checked"]
+    assert [(r["start"].strftime("%H:%M"), r["end"].strftime("%H:%M")) for r in rounds] == [
+        ("22:36", "22:40"), ("22:55", "23:06")]
+
+
+def test_a_new_owner_in_the_plan_does_not_start_a_blocked_task(board):
+    """T2 waits for T1 and is blocked before it ever started. A new owner in the plan file must not start it."""
+    board.plan("22:35", PLAN)
+    board.do("22:36", "blocked", "T2", "waits for the owner's file")
+    plan = {**PLAN, "tasks": [{**t, "owner": "W1"} if t["id"] == "T2" else t for t in PLAN["tasks"]]}
+    board.plan("22:40", plan)
+    run = board.runs()["T2"]
+    assert run.state == "blocked" and run.first_start is None and run.owner == "W1"
+    assert "it needs T1 (waiting)" in board.fails("22:41", "start", "T2")
+
+
+def test_a_start_in_the_past_wants_its_inputs_checked_by_then(board):
+    board.plan("22:35", PLAN)
+    board.do("22:36", "start", "T1")
+    board.do("23:10", "checked", "T1", "8 rows")
+    said = board.fails("23:15", "start", "T2", "--at", "23:05")
+    assert "at 23:05" in said and "T1 (checked at 23:10)" in said
+    assert "T2 started 23:10 UTC" in board.do("23:15", "start", "T2", "--at", "23:10")
+
+
+def test_a_task_blocked_under_one_worker_and_started_by_another_is_exported(board, tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    board.plan("22:35", PLAN)
+    board.do("22:36", "blocked", "T1", "no access")
+    board.do("22:46", "start", "T1", "--owner", "W2")
+    board.do("22:56", "checked", "T1", "8 rows")
+    out = tmp_path / "moved.xlsx"
+    board.do("23:00", "export", str(out))
+    rows = {r[0]: r for r in openpyxl.load_workbook(out)["Summary"].iter_rows(values_only=True) if r[0]}
+    assert rows["W1"][7] == 10 and rows["W2"][5] == 10
+
+
+def test_a_worker_name_with_a_comma_is_exported(board, tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    plan = {**PLAN, "tasks": [{**t, "owner": "Doe, Jane"} if t["id"] == "T1" else t for t in PLAN["tasks"]]}
+    board.plan("22:35", plan)
+    board.do("22:36", "start", "T1")
+    board.do("22:40", "back", "T1", "uneven spacing")
+    out = tmp_path / "comma.xlsx"
+    board.do("22:45", "export", str(out))
+    rows = {r[0]: r for r in openpyxl.load_workbook(out)["Summary"].iter_rows(values_only=True) if r[0]}
+    assert rows["Doe, Jane"][6] == 1
+
+
+def test_a_requirement_result_takes_the_time_it_is_given(board):
+    board.plan("22:35", PLAN)
+    board.do("22:50", "req", "R1", "passed", "--at", "22:45")
+    ev = next(e for e in board.state["events"] if e["k"] == "req")
+    assert ev["t"].endswith("T22:45Z")
+    assert "R1's last result was at 22:45" in board.fails("22:51", "req", "R1", "not-met", "too late", "--at", "22:40")
+    assert "is not a time" in board.fails("22:51", "req", "R2", "passed", "--at", "soon")
+
+
+def test_the_board_is_drawn_by_one_command_at_a_time(gantt, tmp_path, monkeypatch):
+    """The state is read after the drawing lock is held, so the last drawing always shows the newest record."""
+    seen = []
+
+    class Watch(gantt.Lock):
+        def __enter__(self):
+            seen.append(("lock", os.path.basename(self.path)))
+            return super().__enter__()
+
+    monkeypatch.setattr(gantt, "Lock", Watch)
+    monkeypatch.setattr(gantt, "load", lambda folder: seen.append(("load", "")))
+    with pytest.raises(gantt.Fail, match="there is no board"):
+        gantt.draw_live(str(tmp_path), show=False)
+    assert seen == [("lock", ".BOARD.draw.lock"), ("load", "")]
+
+
+def test_a_task_put_back_in_the_plan_is_not_counted_as_sent_back(board, tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+
+    def summary(name: str) -> str:
+        board.do("23:30", "export", str(tmp_path / name))
+        cells = openpyxl.load_workbook(tmp_path / name)["Summary"].iter_rows(values_only=True)
+        return "\n".join(str(c) for row in cells for c in row if c)
+
+    board.plan("22:35", PLAN)
+    board.do("22:36", "start", "T1")
+    board.plan("22:40", {**PLAN, "tasks": [{**t, "needs": []} for t in PLAN["tasks"][1:]]})
+    board.plan("22:50", PLAN)
+    board.do("22:55", "start", "T1")
+    assert board.runs()["T1"].round == 2
+    assert "sent back at least once" not in summary("restored.xlsx")
+    board.do("23:00", "back", "T1", "2 rows are missing")
+    assert "1 sent back at least once" in summary("back.xlsx")
+
+
+def test_a_drawing_that_takes_long_is_left_to_finish(gantt, tmp_path, monkeypatch):
+    """The command stops waiting after its time. The drawing may only be waiting for its turn, so it is not killed."""
+    asked = {}
+
+    class Child:
+        returncode = None
+
+        def __init__(self, cmd, **how):
+            asked.update(how)
+
+        def communicate(self, timeout):
+            raise gantt.subprocess.TimeoutExpired("gantt", timeout)
+
+        def kill(self):
+            raise AssertionError("the drawing was killed")
+
+    monkeypatch.delenv("GANTT_NO_DRAW", raising=False)
+    monkeypatch.setitem(sys.modules, "uno", object())
+    monkeypatch.setattr(gantt.subprocess, "Popen", Child)
+    assert "Recorded. The board on screen is not drawn yet" in gantt.redraw(str(tmp_path), show=False)
+    assert asked["start_new_session"] is True and asked["stdin"] == gantt.subprocess.DEVNULL
 
 
 def test_the_images_carry_the_tool_and_its_notes():

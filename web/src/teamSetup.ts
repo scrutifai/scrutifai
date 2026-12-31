@@ -48,6 +48,8 @@ export const SETUP_STRINGS = [
   'This team needs {n} computers. This PC can run {max} at once.',
   '{n} of {max} computers started. The rest start by themselves when their Lead proposes them.',
   '{n} of {max} computers started. You press Start workers for each proposal.',
+  'Subagents', // the panel's Subagents switch (teamHelpers.ts has its other strings)
+  'Could not save. Try again.',
 ] as const
 
 export interface TeamLayout {

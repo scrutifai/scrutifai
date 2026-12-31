@@ -520,7 +520,7 @@ async def test_the_hosted_edition_has_no_github_routes_and_takes_no_repos(client
     _, auth = await _token(db, "a@example.com")
     tools = (await client.post("/mcp", json=rpc("tools/list"), headers=auth)).json()["result"]["tools"]
     start = next(t for t in tools if t["name"] == "start_team")
-    assert "repos" not in start["inputSchema"]["properties"] and start == mcp_mod.START_TEAM_TOOL
+    assert "repos" not in start["inputSchema"]["properties"] and [start] == mcp_mod._labelled([mcp_mod.START_TEAM_TOOL])
     res = await call(client, auth, "start_team", {"name": "Site", "repos": ["acme/site"]})
     assert res.get("isError") and "not available here" in text_of(res)
     # a team that named repositories before (another edition's row) shows none and tells its agents nothing
@@ -549,7 +549,7 @@ def test_migration_0059_comes_after_0058_and_there_is_one_head():
     assert (mig.revision, mig.down_revision) == ("0059_github_repos", "0058_run_team_job")
     cfg = Config()
     cfg.set_main_option("script_location", str(ROOT / "db" / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0061_team_away"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["0063_team_subagents"]
 
 
 async def test_migration_0059_adds_the_table_and_the_column_and_its_downgrade_drops_them(db):

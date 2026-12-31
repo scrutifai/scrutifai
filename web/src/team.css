@@ -124,6 +124,14 @@
 .team-fail { width: 10px; height: 10px; border-radius: 50%; background: var(--tp-red); box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.25); cursor: help; flex: none; }
 .team-card-screen { position: relative; aspect-ratio: 16 / 10; background: #05080c; min-height: 0; }
 .team-card-screen .live { position: absolute; inset: 0; height: 100%; border-radius: 0; box-shadow: none; background: #05080c; }
+/* A member's running subagents: small green squares at the right edge of its screen, below the desktop's top bar so
+   they do not cover its clock. They sit above a small card's whole-card button (.team-swap), and take no clicks from
+   the screen except on themselves. */
+.team-helpers { position: absolute; top: 9%; inset-inline-end: 6px; z-index: 3; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+.team-helper { position: relative; width: 12px; height: 12px; border-radius: 2px; background: var(--tp-green); border: 1px solid #fff; box-shadow: 0 0 0 2px rgba(61, 220, 132, 0.18); cursor: help; pointer-events: auto; }
+.team-page .team-helper:focus-visible { outline: 2px solid var(--tp-focus); outline-offset: 2px; }
+/* What a subagent does, to the left of its square: under the mouse and on keyboard focus alike. Plain text only. */
+.team-helper:hover::after, .team-helper:focus-visible::after { content: attr(aria-label); position: absolute; top: -5px; inset-inline-end: 18px; z-index: 4; width: max-content; max-width: min(200px, 60vw); padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.14); background: #0b1017; color: #e9eef5; font-size: 12px; font-weight: 500; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; text-align: start; pointer-events: none; }
 .team-swap { position: absolute; inset: 0; padding: 0; border: 0; border-radius: 12px; background: transparent; cursor: pointer; z-index: 2; }
 .team-swap:hover:not(:disabled) { background: rgba(91, 155, 255, 0.06); border: 0; }
 .team-page .team-swap:focus-visible { outline: 2px solid var(--tp-focus); outline-offset: -2px; }
@@ -511,5 +519,6 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
 /* the private login window (LoginWindow.tsx) uses the same bar */
 .team-page .team-pw-bar .team-btn.is-quiet, .team-page .team-pw-bar .team-btn.is-quiet:hover:not(:disabled) { background: transparent; border-color: var(--tp-line-2); color: var(--tp-ink); }
 .team-login-site { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.team-login-beta { padding: 1px 7px; border-radius: 6px; background: #f5b942; color: #1c2024; font-size: 12px; white-space: nowrap; }
 .team-page .team-login-url { flex: 0 1 260px; min-width: 120px; height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--tp-line-2); background: var(--tp-card); color: var(--tp-ink); font-size: 14px; }
 .team-main .team-main-fit:has(.team-pw-bar) { width: min(100cqw, calc((100cqh - 104px) * 1.6)); }

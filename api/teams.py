@@ -53,8 +53,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api import agent_activity, github
-from core.extensions import ext
+from api import agent_activity, agent_helpers, github
+from core.extensions import ext, team_add_room
 from api.events import record_event
 from api.hosts import HostError
 from api.routes import runs as runs_api
@@ -81,6 +81,7 @@ TEAM_HEAD = (
 SYSTEM = "system"  # the sender of a system line: shown, never delivered to an agent
 FEED_MAX = 500
 GROUP_MAX = 3  # Leads under one Lead, and workers under one Lead
+LEAD_WORKERS_MAX = 6  # the main Lead's own workers: a set-up gives it at most GROUP_MAX, the owner may add more later
 # The team_role of every Lead below the main one: a sub-Lead (L1) and, in a team with the experimental third level, a
 # group Lead (L1·G1). Which of the two it is comes from its label (`lead_level`). "lead" is the main Lead only.
 SUBLEAD = "sublead"
@@ -575,12 +576,14 @@ def member_dict(run: Run, models: list[dict] | None = None) -> dict:
 
 
 def proposal_dict(p: TeamProposal | None) -> dict | None:
-    """`auto`: started by the owner's set-up (auto start), not a press."""
+    """`auto`: started by itself, not by a press: it fitted the owner's set-up or, with `added`, what the owner added
+    with Add computers."""
     if p is None:
         return None
     workers = [{**dict(w), "job": dict(w).get("job")} for w in p.workers or []]  # one made before jobs has none
     return {"id": str(p.id), "status": p.status, "note": p.note, "created_at": _iso(p.created_at),
-            "proposer": p.proposer or LEAD, "workers": workers, "auto": any(w.get("auto") for w in workers)}
+            "proposer": p.proposer or LEAD, "workers": workers, "auto": any(w.get("auto") for w in workers),
+            "added": any(w.get("added") for w in workers)}
 
 
 async def latest_proposals(db: AsyncSession, team_id: uuid.UUID) -> list[TeamProposal]:
@@ -737,6 +740,31 @@ async def set_away(db: AsyncSession, team: Team, away: bool) -> dict:
     return out
 
 
+# -- subagents (docs/superpowers/specs/2026-12-30-subagents-design.md) ------------------------------
+
+SUBAGENTS_ON_LINE = "Subagents are on: each Claude Code agent that starts from now may start up to 2."
+SUBAGENTS_OFF_LINE = "Subagents are off for agents that start from now."
+
+
+async def set_subagents(db: AsyncSession, team: Team, on: bool) -> dict:
+    """The owner's Subagents switch: each Claude Code member that starts from now may start up to 2 subagents, which
+    work on its computer and get none of their own. The launcher reads it from the feed at an agent's start, so a
+    running agent keeps what it started with; a subagent's calls are refused at once while it is off
+    (api/routes/mcp.py). Setting what it already is writes nothing. 409 when the team has stopped. Returns
+    {"subagents"}."""
+    team = await db.get(Team, team.id, with_for_update=True, populate_existing=True)
+    if team.stopped_at is not None:
+        await db.rollback()
+        raise HTTPException(409, "the team has stopped")
+    if team.subagents == on:
+        await db.rollback()
+        return {"subagents": on}
+    team.subagents = on
+    add_system_line(db, team.id, SUBAGENTS_ON_LINE if on else SUBAGENTS_OFF_LINE)
+    await db.commit()
+    return {"subagents": on}
+
+
 # -- GPU (docs/superpowers/specs/2026-12-19-team-gpu-and-layouts-design.md G1-G6) -------------------
 
 GPU_NONE_FREE = "asked for a GPU, but none is free right now. It runs without one."
@@ -822,8 +850,8 @@ async def _hosts(db: AsyncSession, team_id: uuid.UUID) -> set:
 
 async def new_team(db: AsyncSession, user_id: uuid.UUID, *, name: str = "Team", models: list[dict] | None = None,
                    task: str | None = None, layout: dict | None = None, auto_start: bool | None = None,
-                   repos: list[str] | None = None) -> Team:
-    """A team row with no computer yet. `models` None means the default Claude models; [] means none is connected.
+                   repos: list[str] | None = None, subagents: bool = False) -> Team:
+    """A team row with no computer yet. `subagents`: the owner's Subagents switch (`set_subagents`). `models` None means the default Claude models; [] means none is connected.
     `layout` (cleaned) gets auto start on unless `auto_start` is False (setup_layout). `repos` (cleaned,
     api.github.team_repos): the GitHub repositories each computer of the team gets. Commits. 429 when the start
     policy refuses (hosted: `team_starts_per_hour`)."""
@@ -832,7 +860,7 @@ async def new_team(db: AsyncSession, user_id: uuid.UUID, *, name: str = "Team", 
     await ext.starts.check_team(db, user_id, datetime.now(timezone.utc))
     task = (task or "").strip() or None
     team = Team(id=uuid.uuid4(), user_id=user_id, name=(name or "").strip()[:80] or "Team", task=task,
-                models=models, layout=layout, repos=list(repos or []))
+                models=models, layout=layout, repos=list(repos or []), subagents=bool(subagents))
     db.add(team)
     await db.commit()
     return team
@@ -841,7 +869,7 @@ async def new_team(db: AsyncSession, user_id: uuid.UUID, *, name: str = "Team", 
 async def create_team(
     db: AsyncSession, hub, user_id: uuid.UUID, *, name: str = "Team", workers: int = 0,
     models: list[dict] | None = None, task: str | None = None, lead_model: str | None = None, gpu: bool = False,
-    layout: dict | None = None, auto_start: bool | None = None, repos=None,
+    layout: dict | None = None, auto_start: bool | None = None, repos=None, subagents: bool = False,
 ) -> dict:
     """Make a team and start its Lead (and `workers` workers up front, no proposal: tests, `-Workers N`). Returns
     {"id", "name", "url", "watch_url", "members", "repos"}. `repos`: the GitHub repositories each computer of the team
@@ -868,7 +896,7 @@ async def create_team(
     if lead_model is not None and lead_model not in known:
         raise HTTPException(422, f"lead_model must be one of the team's models: {', '.join(map(str, known)) or 'none'}")
     team = await new_team(db, user_id, name=name, models=models, task=task, layout=layout, auto_start=auto_start,
-                          repos=repos)
+                          repos=repos, subagents=subagents)
     tid, tname = team.id, team.name
     gpu_label = "W1" if gpu and workers > 0 else None
     if gpu_label and (await _gpu_room(db, tid))[1] <= 0:
@@ -884,7 +912,7 @@ async def create_team(
         except HTTPException as e:
             await db.rollback()
             await _stop_runs(db, hub, user_id, [uuid.UUID(s["run_id"]) for s in started])
-            raise HTTPException(503, f"could not start {label}: {e.detail}") from None
+            raise HTTPException(503, f"could not start {label}: {_why(e)}") from None
         started.append({"label": label, "role": role, "run_id": out["id"], "status": out["status"], "model": seat.model,
                         "task": None, "gpu": seat.gpu, "job": None})
     hosts = await _hosts(db, tid)
@@ -970,6 +998,7 @@ async def stop_team(db: AsyncSession, hub, user_id: uuid.UUID, team_id: uuid.UUI
     if team.stopped_at is None:
         team.stopped_at = datetime.now(timezone.utc)
     team.away_at = None
+    team.extra_computers = 0
     await db.commit()
     await drop_copies(db, [r.id for r in runs])  # the stop saves the outputs: the Save now copies are not read again
     return {"id": str(team_id), "stopped_at": team.stopped_at.isoformat()}
@@ -1062,9 +1091,10 @@ def _clean_workers(raw, models: list[dict], free: int, most: int, proposer: str 
     if subs + new_subs > GROUP_MAX:
         who = "a team has" if proposer == LEAD else f"{proposer} can have"
         raise HTTPException(422, f"{who} at most {GROUP_MAX} {below}s: it has {subs}")
-    if mine + len(out) - new_subs > GROUP_MAX:
+    own_max = LEAD_WORKERS_MAX if proposer == LEAD else GROUP_MAX
+    if mine + len(out) - new_subs > own_max:
         who = "the Lead" if proposer == LEAD else proposer
-        raise HTTPException(422, f"{who} can have at most {GROUP_MAX} workers of its own: it has {mine}")
+        raise HTTPException(422, f"{who} can have at most {own_max} workers of its own: it has {mine}")
     return out
 
 
@@ -1091,15 +1121,19 @@ async def propose_workers(db: AsyncSession, team_id: uuid.UUID, workers, note=No
         raise HTTPException(409, "the team has stopped")
     runs = await members(db, team_id)
     most = await seats_max(db, team)
+    free = most - len(runs)
+    said = (await own_room(db, team, runs, most))["why"].get("text")  # the start policy's own sentence, if it has one
     try:
-        cleaned = _clean_workers(workers, list(team.models or []), most - len(runs), most, proposer, runs,
+        cleaned = _clean_workers(workers, list(team.models or []), free, most, proposer, runs,
                                  deep=is_deep(team.layout) and deep_allowed())
         if note is not None and not isinstance(note, str):
             raise HTTPException(422, "note must be text")
         if why := pc_full(sum(1 for r in runs if r.status in {s.value for s in LIVE}), len(cleaned)):
             raise HTTPException(409, why)
-    except HTTPException:
+    except HTTPException as e:
         await db.rollback()
+        if said and (free <= 0 or (isinstance(workers, list) and len(workers) > free)):  # no seat: the owner must know why
+            raise HTTPException(e.status_code, f"{e.detail}. Tell the owner: {said}") from None
         raise
     note = (note or "").strip()[:NOTE_MAX]
     now = datetime.now(timezone.utc)
@@ -1146,6 +1180,96 @@ async def propose_workers(db: AsyncSession, team_id: uuid.UUID, workers, note=No
             out.update(auto)
             out["message"] = auto["message"] + launch
     return out
+
+
+# -- adding computers to a running team (docs/superpowers/specs/2026-12-31-add-computers-design.md) ---
+
+ADD_LINE = "You added {what}. The Lead gives {them} a task, and {they} by {themselves}."
+ADD_LEAD = (
+    "I pressed Add computers on the team page: I want {what} in this team now, also past any layout I chose before.{why} "
+    "Look at the work that is left, choose {parts} that can run beside the rest, and call propose_workers with exactly "
+    "{n}, each with its full task. {They} at once: nobody has to press anything. Then put the new tasks into the plan "
+    "and the board, and tell me in one line what each new computer does. If no work can be split off, say so with "
+    "send_message and propose nothing."
+)
+ADD_NOTE_MAX = 500
+
+
+def add_room(runs: list[Run], most: int) -> dict:
+    """How many more computers the team may get now: {"most", "why"}. `why` names what limits it: {"code": "pc", "max":
+    the computers this PC runs at once}, {"code": "team", "max": the team's seats} or {"code": "lead", "max": the main
+    Lead's workers and sub-Leads}. A stopped computer keeps its seat, as for a proposal."""
+    subs, own = _counts(runs, LEAD)
+    limits = [("team", most, most - len(runs)),
+              ("lead", LEAD_WORKERS_MAX + GROUP_MAX, LEAD_WORKERS_MAX - own + GROUP_MAX - subs)]
+    if (pc := pc_computers()) is not None:
+        limits.insert(0, ("pc", pc, pc - sum(1 for r in runs if r.status in {s.value for s in LIVE})))
+    code, cap, left = min(limits, key=lambda x: x[2])
+    return {"most": max(left, 0), "why": {"code": code, "max": cap}}
+
+
+async def own_room(db: AsyncSession, team: Team, runs: list[Run], most: int | None = None) -> dict:
+    """`add_room` for this team (`most`: its seats, when the caller has them), then the start policy's own say
+    (core.extensions `team_add_room`): the hosted edition lowers the number to what the owner's plan allows now and
+    puts its own sentence in `why["text"]`. The open edition has no such say."""
+    room = add_room(runs, await seats_max(db, team) if most is None else most)
+    return await team_add_room(db, await db.get(User, team.user_id), room)
+
+
+def _why(e: HTTPException) -> str:
+    """A refusal's words: the `message` of a refusal with fields (a start policy's, api/routes/runs.py), else the text."""
+    d = e.detail
+    return str(d.get("message") or d) if isinstance(d, dict) else str(d)
+
+
+def _add_refused(room: dict) -> str:
+    code, cap = room["why"]["code"], room["why"]["max"]
+    if said := room["why"].get("text"):  # the start policy's own sentence
+        return (f"At most {room['most']} more can join now. " if room["most"] else "No more can join now. ") + said
+    text = {
+        "pc": f"this PC can run at most {_plural(cap, 'computer')} at once",
+        "team": f"a team can have at most {_plural(cap, 'computer')}, and a stopped one still counts",
+        "lead": f"the Lead can have at most {LEAD_WORKERS_MAX} workers and {GROUP_MAX} sub-Leads",
+    }[code]
+    return text + (f": at most {room['most']} more can join now" if room["most"] else ": no more can join now")
+
+
+async def add_computers(db: AsyncSession, team: Team, count: int, note: str | None = None) -> dict:
+    """The owner's Add computers while the team works: `count` more computers. The Lead is told to propose exactly that
+    many, and its next proposal of at most `count` starts with no press, whatever the set-up says
+    (api/team_autostart.py `auto_one`). Pressing it again sets a new number, it does not add up. Only for the
+    signed-in owner: its route never takes a token, or an agent could give itself computers. 409 when the team or its
+    Lead has stopped, or when there is no room (`add_room`). Returns {"asked"}."""
+    note = " ".join((note or "").split())[:ADD_NOTE_MAX]
+    async with team_lock(db, team.id):
+        team = await db.get(Team, team.id, with_for_update=True, populate_existing=True)
+        runs = await members(db, team.id)
+        lead = find_member(runs, LEAD)
+        if team.stopped_at is not None or lead is None or lead.status not in CHAT_STATUSES:
+            await db.rollback()
+            raise HTTPException(409, "the team's Lead is not running")
+        room = await own_room(db, team, runs)
+        if count > room["most"]:
+            await db.rollback()
+            raise HTTPException(409, _add_refused(room))
+        team.extra_computers = count
+        one = count == 1
+        what = f"{count} more {'computer' if one else 'computers'}"
+        line = ADD_LINE.format(what=what, them="it" if one else "each", they="it starts" if one else "they start",
+                               themselves="itself" if one else "themselves")
+        if note:
+            line += f" What for: {note}"
+        text = ADD_LEAD.format(
+            what=what, why=f" What for: {note}{'' if note[-1] in '.!?' else '.'}" if note else "",
+            parts="one part" if one else f"{count} parts", n=_plural(count, "worker"),
+            They="It starts" if one else "They start")
+        add_system_line(db, team.id, line)
+        lead_id = lead.id
+        await db.commit()
+        run = await db.get(Run, lead_id, with_for_update=True, populate_existing=True)
+        run.last_activity_at = datetime.now(timezone.utc)
+        await record_event(db, run, "user_message", {"text": text, "line": line, "system": True})  # commits
+    return {"asked": count}
 
 
 async def _abandon(db: AsyncSession, hub, user_id: uuid.UUID, proposal_id: uuid.UUID, run_ids: list[uuid.UUID]) -> None:
@@ -1266,7 +1390,8 @@ async def _accept_proposal(
     never takes a token, since every agent of the team holds the owner's token. `gpu`: the owner's GPU switches by
     label, over the Lead's choice. A worker that wants a GPU when none is free starts without one (G4). `auto`: started
     by the owner's set-up (api/team_autostart.py): each entry is marked "auto" and the proposer gets no note here,
-    since its propose_workers result says what started."""
+    since its propose_workers result says what started. A start of the main Lead's proposal, however it came, uses up
+    what the owner added with Add computers (`add_computers`)."""
     try:
         pid = uuid.UUID(str(proposal_id))
     except ValueError:
@@ -1330,7 +1455,7 @@ async def _accept_proposal(
             out = await _start_member(db, hub, user_id, tname, seat, run_id=ids[i])
         except HTTPException as e:
             await _abandon(db, hub, user_id, pid, ids[: i + 1])
-            raise HTTPException(503, f"could not start {label}: {e.detail}") from None
+            raise HTTPException(503, f"could not start {label}: {_why(e)}") from None
         started.append({"label": label, "role": role, "run_id": out["id"], "status": out["status"],
                         "model": w["model"], "task": w["task"], "model_name": w.get("model_name"), "gpu": gives[i],
                         "job": w.get("job")})
@@ -1343,6 +1468,9 @@ async def _accept_proposal(
     p.workers = [
         {**w, "label": label, "run_id": str(rid), **({"auto": True} if auto else {})} for w, label, rid in zip(wanted, names, ids)
     ]
+    if proposer == LEAD:
+        team = await db.get(Team, team_id, with_for_update=True, populate_existing=True)
+        team.extra_computers = max(team.extra_computers - len(names), 0)
     channel = None if proposer == LEAD else proposer
     for w, label in zip(wanted, names):
         kind = f", {lead_name(label)}" if w["role"] == "lead" else ""
@@ -1367,13 +1495,15 @@ async def _accept_proposal(
 
 
 async def set_agent_state(db: AsyncSession, team: Team, label, state, detail=None, activity=None,
-                          model: dict | None = None) -> dict:
+                          model: dict | None = None, helpers: list[dict] | None = None) -> dict:
     """The launcher's report on a member's agent: started, failed with a detail (a system line in #team), or
     reconnecting (its connection dropped: the launcher starts it again when the network is back).
     `activity: "thinking"` (with `started`) says the agent's log moved: the page shows Thinking, not Idle.
     `model` ({"id", "name", "harness"}, with `started`): the model the agent really runs with. On a worker's or
     sub-Lead's first start only, it becomes the member's model, so its tag shows it. The Lead's tag never changes here,
-    and the team's models never do (any holder of the owner's token can post a report)."""
+    and the team's models never do (any holder of the owner's token can post a report).
+    `helpers` ([{"n", "text"}], with `started`): the agent's running subagents, for the squares on its card
+    (api/agent_helpers.py). None says nothing about them; an empty list says none runs."""
     if activity is not None and activity not in AGENT_ACTIVITIES:
         raise HTTPException(422, f"activity must be one of {', '.join(AGENT_ACTIVITIES)}")
     if state not in AGENT_STATES:
@@ -1388,6 +1518,10 @@ async def set_agent_state(db: AsyncSession, team: Team, label, state, detail=Non
     if run is None:
         await db.rollback()
         raise HTTPException(404, f"no member {label!r} in this team")
+    if state != "started":
+        agent_helpers.note(run.id, [])  # an agent that does not run, runs no subagents
+    elif helpers is not None:
+        agent_helpers.note(run.id, helpers)
     if activity == "thinking" and state == "started":
         agent_activity.note_thinking(run.id)
         if run.team_agent_state == "started" and run.team_agent_detail == detail:
@@ -1561,15 +1695,21 @@ async def feed(db: AsyncSession, team: Team) -> dict:
         **({"limits": lim} if (lim := await limits(db, await db.get(User, team.user_id))) is not None else {}),
         "setup": team_autostart.setup(team.layout),  # {"auto_start", "models"} (2026-12-21-team-autostart-design.md)
         "seats": {"used": len(runs), "max": seats},
+        # Add computers: {"most": how many more can join now, "why": what limits it, "asked": added and not started}.
+        "add": {**await own_room(db, team, runs, seats), "asked": team.extra_computers} if team.stopped_at is None else None,
         "gpu": await gpu_status(db, team.id),
         # {"minutes", "left"} once nothing happened for idle_warn_minutes: the page asks "Are you still there?". Else None.
         "idle": idle_out(runs) if team.stopped_at is None else None,
         # When the owner pressed Stepping away, until they press I'm back (`set_away`). Else None.
         "away_at": _iso(team.away_at) if team.stopped_at is None else None,
+        # The owner's Subagents switch (`set_subagents`): the launcher starts Claude Code members with it.
+        "subagents": bool(team.subagents),
         "members": [
             {
                 "label": r.team_label, "role": r.team_role, "run_id": str(r.id), "status": r.status,
                 "activity": agent_activity.state(r.id) if r.status in live else "quiet",
+                # Its agent's running subagents, [{"n", "text"}]: the green squares on its card.
+                "helpers": agent_helpers.current(r.id) if r.status in live else [],
                 "files": counts.get(r.id, {"count": 0, "bytes": 0}),
                 # Stopped, but this computer is still saving its files: the page says so until they are in.
                 "saving": team.stopped_at is not None and r.status in live,

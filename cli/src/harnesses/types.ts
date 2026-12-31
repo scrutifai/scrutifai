@@ -20,6 +20,8 @@ export interface MemberSetup {
   outDir: string;
   /** Folders the agent may never read or write (the CLI's own config with the token). */
   denyDirs: string[];
+  /** The team's Subagents switch: the agent may start up to MAX_HELPERS subagents of its own (Claude Code only). */
+  subagents?: boolean;
 }
 
 export interface LaunchPlan {
@@ -30,6 +32,9 @@ export interface LaunchPlan {
   /** Folders that are the agent's own and are emptied before every start, so nothing a member wrote there (a config
    *  file the tool would read) is there at the next start. Each must be inside ~/.scrutifai/teams. */
   freshDirs?: string[];
+  /** The folder where the limit hook keeps one file per running subagent (helper-hook.ts), when the member may start
+   *  subagents. The launcher removes the file of a subagent that ended without its stop hook. */
+  helperSlots?: string;
   /** Files to write before the start (MCP config, settings). */
   files: { path: string; content: string }[];
   /** Where this agent's model calls go, when the tool alone does not say (opencode: the provider or a local address). */
@@ -48,6 +53,12 @@ export interface Harness {
 /** The MCP server name every member's agent sees; the team prompts name it too. */
 export const TEAM_SERVER = 'scrutifai-team';
 export const MEMBER_HEADER = 'X-ScrutifAI-Member';
+/** A member's subagents (docs/superpowers/specs/2026-12-30-subagents-design.md): their own MCP entry, whose header
+ *  tells ScrutifAI the call comes from a subagent (commands and files only), their one type, and how many at a time. */
+export const HELPER_SERVER = 'scrutifai-helper';
+export const HELPER_HEADER = 'X-ScrutifAI-Helper';
+export const HELPER_TYPE = 'helper';
+export const MAX_HELPERS = 2;
 
 /** A Claude Code permission rule for everything under a folder, in the form rules use: C:\a b -> //c/a b/**,
  *  /home/u -> //home/u/** (port of Get-PathRule in scripts/team-lib.ps1, plus POSIX paths). */

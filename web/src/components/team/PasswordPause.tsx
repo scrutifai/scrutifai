@@ -48,7 +48,7 @@ export default function PasswordBar({ step, failed, onEntered }: Omit<Props, 'on
           t('Could not start the agent again. The recording is still paused. Try again.')
         ) : (
           <>
-            {t('Recording paused, and the agent is stopped. Enter your password, then press Password entered.')}{' '}
+            {t("Recording paused. The agent's commands are paused too, but a program that is already running could still read what you type. Enter your password, then press Password entered.")}{' '}
             {t('After that, the agent can use the account you signed in to.')}
           </>
         )}

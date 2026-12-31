@@ -1,4 +1,5 @@
-// Helper kind `start_team` {task, members: [{label, tool, model}], name?, place?, layout?}: the app's Start a team form.
+// Helper kind `start_team` {task, members: [{label, tool, model}], name?, place?, layout?, subagents?}: the app's Start a team form.
+// `subagents` (true or false) is the form's Subagents switch: the team has it on from the start.
 // `layout` is the form's experimental bigger team (sub-Leads, group Leads and their workers): the Lead proposes that
 // shape and each proposal that fits starts by itself, as with `team --layout`.
 // The team is made and its agents started on this PC by the launcher (launcher.ts), each member with the tool and
@@ -139,6 +140,7 @@ export async function startTeam(payload: Record<string, unknown>, call: HelperCa
     const run = deps.runTeam(teamCtx, {
       task, name, workers: members.length - 1, model: members[0].model, members, conn: c, open: false, hosted: true, signal: call.signal,
       ...(layout ? { layout } : {}),
+      ...(payload.subagents === true ? { subagents: true } : {}),
       pollMs: deps.teamPollMs, onCreated: (t) => { made = t; resolve(t); },
     }).then(
       () => { if (!made) reject(new Error('The team could not start.')); },

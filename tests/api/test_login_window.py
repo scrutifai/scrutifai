@@ -148,14 +148,14 @@ async def test_a_stopped_computer_has_no_login_window(client, db, hub):
     assert await runs_mod.login_windows(db, [await fresh(db, Run, uuid.UUID(rid))]) == {}
 
 
-# -- switched off, as every server starts ------------------------------------------------------------
+# -- switched off ------------------------------------------------------------
 
 
-def test_the_setting_is_off_unless_the_server_says_so(monkeypatch):
+def test_the_setting_is_on_unless_the_server_says_so(monkeypatch):
     monkeypatch.delenv("SCRUTIFAI_LOGIN_WINDOW", raising=False)
-    assert Settings(_env_file=None).login_window is False
-    monkeypatch.setenv("SCRUTIFAI_LOGIN_WINDOW", "true")
     assert Settings(_env_file=None).login_window is True
+    monkeypatch.setenv("SCRUTIFAI_LOGIN_WINDOW", "false")
+    assert Settings(_env_file=None).login_window is False
 
 
 async def test_off_every_route_refuses_and_the_host_hears_nothing(client, db, hub, monkeypatch):

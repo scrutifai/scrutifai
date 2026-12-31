@@ -271,6 +271,11 @@ class Team(Base):
     repos: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     # 0061: when the owner pressed Stepping away, until I'm back (api/teams.py `set_away`): nobody waits for an answer.
     away_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 0062: computers the owner added with Add computers that have not started yet (api/teams.py `add_computers`): the
+    # Lead's next proposal of at most this many starts at once.
+    extra_computers: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    # 0063: each Claude Code member may start up to 2 subagents of its own (api/teams.py `set_subagents`).
+    subagents: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
 class TeamMessage(Base):

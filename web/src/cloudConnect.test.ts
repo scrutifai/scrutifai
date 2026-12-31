@@ -5,11 +5,13 @@ import {
   CLOUD_ENTRY,
   CLOUD_KIND,
   CLOUD_STRINGS,
+  ENTERPRISE_MAIL,
   LINK_LEAD,
   NOT_PICKED_UP_MS,
   PLANS_URL,
   SERVERS_WEB,
   SERVER_WAIT_MS,
+  STARTUP_MAIL,
   cloudLink,
   cloudText,
   signInParts,
@@ -251,10 +253,78 @@ test('the plans link opens the plan page of the servers in a new tab, and nothin
   assert.equal(PLANS_URL, 'https://app.scrutifai.com/plan')
   const page = read('./pages/MoreComputers.tsx')
   assert.match(page, /<a href=\{PLANS_URL\} target="_blank" rel="noopener noreferrer"/)
+  // one link to the plans, shown as a filled button with the words See plans
+  assert.equal(page.split('href={PLANS_URL}').length, 2)
+  assert.match(page, /<a href=\{PLANS_URL\} target="_blank" rel="noopener noreferrer" className="o1-btn o1-btn-primary" data-track="See plans">\s*\{t\('See plans'\)\}\s*<\/a>/)
   for (const l of ['tr', 'ur', 'ar-PS', 'ar-SD', 'so']) {
     const words = JSON.parse(read(`./locales/${l}.json`)) as Record<string, string>
     assert.ok(words['See plans'], l)
   }
+})
+
+// Enterprise has its own block next to the plans: who it is for, and a link that writes to us.
+const ENTERPRISE_STRINGS = ['Enterprise', 'For companies. We set ScrutifAI up for your systems, with the programs your staff use.', 'Talk to us']
+
+test('Enterprise is its own block where the page speaks about plans, with a Talk to us link that writes to us', () => {
+  assert.equal(ENTERPRISE_MAIL, 'mailto:support@scrutifai.com?subject=ScrutifAI%20Enterprise')
+  const page = read('./pages/MoreComputers.tsx')
+  const plans = page.slice(page.indexOf("<h2>{t('Plans')}</h2>"))
+  assert.ok(plans.startsWith('<h2>'), 'the page has a Plans card')
+  assert.ok(plans.includes('href={PLANS_URL}'))
+  assert.match(plans, /<h3>\{t\('Enterprise'\)\}<\/h3>\s*<p>\{t\('For companies\. We set ScrutifAI up for your systems, with the programs your staff use\.'\)\}<\/p>/)
+  assert.match(plans, /<a href=\{ENTERPRISE_MAIL\} className="o1-btn o1-btn-secondary" data-track="Enterprise talk to us">\s*\{t\('Talk to us'\)\}\s*<\/a>/)
+  for (const s of ENTERPRISE_STRINGS) assert.ok(PAGE_STRINGS.includes(s), s)
+})
+
+// Startup is back with the plans, between the servers' plans and Enterprise. It is not on sale yet. So Coming soon
+// stands right beside the price, as easy to see as the price, a line under it says the price and details can change,
+// and the way in is an email to us.
+const STARTUP_FOR = 'For small companies whose people share one plan.'
+const STARTUP_PRICE = '£180 a month'
+const STARTUP_NOTE = 'Price and details can change before it is on sale.'
+const STARTUP_STRINGS = ['Startup', STARTUP_FOR, STARTUP_PRICE, 'Coming soon', STARTUP_NOTE, 'Talk to us']
+
+test('Startup is its own block between the plans and Enterprise, with a Talk to us link that writes to us', () => {
+  assert.equal(STARTUP_MAIL, 'mailto:support@scrutifai.com?subject=ScrutifAI%20Startup')
+  const page = read('./pages/MoreComputers.tsx')
+  const at = (s: string) => page.indexOf(s)
+  assert.ok(at("<h2>{t('Plans')}</h2>") > 0)
+  assert.ok(at("<h2>{t('Plans')}</h2>") < at('href={PLANS_URL}'))
+  assert.ok(at('href={PLANS_URL}') < at("<h3>{t('Startup')}</h3>"), 'Startup comes after the plans of our servers')
+  assert.ok(at("<h3>{t('Startup')}</h3>") < at("<h3>{t('Enterprise')}</h3>"), 'Startup comes before Enterprise')
+  assert.match(page, /<h3>\{t\('Startup'\)\}<\/h3>\s*<p>\{t\('For small companies whose people share one plan\.'\)\}<\/p>/)
+  assert.match(page, /<a href=\{STARTUP_MAIL\} className="o1-btn o1-btn-secondary" data-track="Startup talk to us">\s*\{t\('Talk to us'\)\}\s*<\/a>/)
+  assert.equal(page.split('className="mc-plan"').length - 1, 3, 'three blocks in the Plans card')
+  for (const s of STARTUP_STRINGS) assert.ok(PAGE_STRINGS.includes(s), s)
+})
+
+test('Coming soon stands right beside the Startup price, as easy to see as the price, and a line says both can change', () => {
+  const page = read('./pages/MoreComputers.tsx')
+  // one line holds the price and, straight after it, Coming soon. The line that says it can change comes next.
+  assert.match(
+    page,
+    /<p className="mc-price">\s*\{t\('£180 a month'\)\} <span className="o1-chip-beta">\{t\('Coming soon'\)\}<\/span>\s*<\/p>\s*<p className="mc-note">\{t\('Price and details can change before it is on sale\.'\)\}<\/p>/,
+  )
+  assert.equal(page.split("t('Coming soon')").length - 1, 1, 'Coming soon is said once, at the price')
+  // the label takes the size and weight of the price, on its coloured ground: it is not a faint corner label
+  const css = read('./o1.css').replace(/\r\n/g, '\n')
+  assert.match(css, /\.mc-price \{[^}]*font-size: 16px;[^}]*font-weight: 600;[^}]*\}/)
+  assert.match(css, /\.mc-price \.o1-chip-beta \{[^}]*font-size: inherit;[^}]*font-weight: inherit;[^}]*\}/)
+  assert.doesNotMatch(css, /\.mc-(price|note)[^{]*\{[^}]*(display: none|opacity|visibility)/)
+})
+
+test('the only price the page names is the Startup one: none for the plans or Enterprise, in any language', () => {
+  const price = /[£$€₺]|\d|\b(GBP|USD|EUR|pounds?|dollars?)\b/i
+  const mine = ['Plans', 'Plans for our servers', 'Pick a plan on our plan page. Nothing is paid for in this app.', 'Startup', STARTUP_FOR, 'Coming soon', STARTUP_NOTE, ...ENTERPRISE_STRINGS]
+  for (const s of mine) assert.doesNotMatch(s, price, s)
+  for (const l of ['tr', 'ur', 'ar-PS', 'ar-SD', 'so']) {
+    const words = JSON.parse(read(`./locales/${l}.json`)) as Record<string, string>
+    for (const s of mine) assert.doesNotMatch(words[s] ?? '', /[£$€₺]|[0-9٠-٩۰-۹]/, `${l}: ${s}`)
+    // the Startup price is the same in every language
+    assert.ok((words[STARTUP_PRICE] ?? '').includes('£180'), `${l}: the Startup price`)
+    assert.equal(((words[STARTUP_PRICE] ?? '').match(/[0-9٠-٩۰-۹]+/g) ?? []).join(), '180', `${l}: one number`)
+  }
+  assert.deepEqual(read('./pages/MoreComputers.tsx').match(/[£$€₺]\s?\d+|\d+\s?[£$€₺]/g), ['£180'])
 })
 
 test('the page names the entry the agent uses: scrutifai-cloud', () => {
@@ -269,7 +339,18 @@ const PAGE_STRINGS = [
   'What changes',
   'The extra computers run on our servers, not on this PC.',
   'Computers on our servers need a paid plan. Computers on this PC stay free.',
+  'Plans',
+  'Plans for our servers',
+  'Pick a plan on our plan page. Nothing is paid for in this app.',
   'See plans',
+  'Startup',
+  'For small companies whose people share one plan.',
+  '£180 a month',
+  'Coming soon',
+  'Price and details can change before it is on sale.',
+  'Enterprise',
+  'For companies. We set ScrutifAI up for your systems, with the programs your staff use.',
+  'Talk to us',
   'Your files go to our servers only for the computers that run there. Everything else stays on this PC.',
   'Your AI tools on this PC get a new entry, {entry}, and the sign-in is saved in their settings.',
   'Connect to ScrutifAI servers',
@@ -420,6 +501,8 @@ test('the page shows the link as a link that opens in a new tab, with its own wo
   assert.match(page, /\{link && \(/)
   assert.match(page, /t\(LINK_LEAD\)/)
   assert.match(page, /<a href=\{link\} target="_blank" rel="noopener noreferrer">\s*\{link\}\s*<\/a>/)
-  assert.equal((page.match(/<a /g) ?? []).length, 2, 'two links on the page: this one and the plans link')
+  assert.equal((page.match(/<a /g) ?? []).length, 4, 'four links on the page: this one, the plans link and Talk to us for Startup and for Enterprise')
+  // the link the servers gave is the only one whose address is not fixed in the code
+  assert.deepEqual(page.match(/<a href=\{\w+\}/g), ['<a href={link}', '<a href={PLANS_URL}', '<a href={STARTUP_MAIL}', '<a href={ENTERPRISE_MAIL}'])
   assert.ok(CLOUD_STRINGS.includes(LINK_LEAD), 'the words before the link are translated')
 })

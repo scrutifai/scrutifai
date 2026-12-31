@@ -27,6 +27,7 @@ import {
   type BigTeam,
   type Place,
 } from '../../localAgents.ts'
+import { SUBAGENTS_HELP } from '../../teamHelpers.ts'
 import type { TeamLimits } from '../../teamSetup.ts'
 
 // Home's Start a team box in the open edition: the task, how many workers, and the agent each member uses. The host
@@ -70,6 +71,7 @@ export function StartTeam({ onAgents }: { onAgents?: (ready: number, answered: b
   const [limits, setLimits] = useState<TeamLimits | null>(null)
   const [big, setBig] = useState(false) // the experimental bigger team: off until the user turns it on
   const [shape, setShape] = useState<BigTeam>(BIG_TEAM)
+  const [subagents, setSubagents] = useState(false) // each Claude Code agent may start up to 2 subagents: off at first
   const [busy, setBusy] = useState(false)
   const [line, setLine] = useState('')
   const [failed, setFailed] = useState(false)
@@ -125,7 +127,7 @@ export function StartTeam({ onAgents }: { onAgents?: (ready: number, answered: b
   const typed = withRepos ? readRepos(repoText) : { repos: [], error: null }
 
   async function start() {
-    const payload = teamPayload(task, labels.map((_, i) => picks[i] ?? ''), choices ?? [], placeOf(place, wasConnected()), deep ? shape : undefined)
+    const payload = teamPayload(task, labels.map((_, i) => picks[i] ?? ''), choices ?? [], placeOf(place, wasConnected()), deep ? shape : undefined, subagents)
     if (!payload) return
     setBusy(true)
     setFailed(false)
@@ -240,6 +242,11 @@ export function StartTeam({ onAgents }: { onAgents?: (ready: number, answered: b
               </p>
             </div>
           )}
+          <label className="o1-check">
+            <input type="checkbox" checked={subagents} onChange={(e) => setSubagents(e.target.checked)} />
+            {t('Subagents')}
+          </label>
+          <p className="o1-caption">{t(SUBAGENTS_HELP)}</p>
           <button type="button" className="o1-btn o1-btn-primary" disabled={busy || !task.trim() || !!tooBig || !!typed.error} onClick={start}>
             {busy ? t('Starting…') : t('Start team')}
           </button>
