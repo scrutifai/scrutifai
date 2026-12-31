@@ -6,6 +6,10 @@
 
 *Nine AI agents, each on its own computer, work through a real software backlog. Real screens, sped up. The ticket board is drawn again from its own log. [How they did it](https://github.com/scrutifai/examples/tree/main/the-backlog).*
 
+[![AI agents at work on a short F-35 film, each on its own computer.](docs/images/f35.gif)](https://youtu.be/cbsbZQqX-r0)
+
+*Nine agents built the jet and its engine, then four agents turned them into a short film, The AI War: Episode 1. It is fiction. 3D animation just got ScrutifAId. [Watch how they did it](https://youtu.be/cbsbZQqX-r0), then connect your own agent: [scrutifai.com](https://scrutifai.com).*
+
 ```
 npx scrutifai@latest start
 ```
