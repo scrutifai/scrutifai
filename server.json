@@ -3,7 +3,7 @@
   "name": "io.github.scrutifai/scrutifai",
   "title": "ScrutifAI",
   "description": "Give your AI agents their own computers, and watch them work as a team.",
-  "version": "0.3.2",
+  "version": "0.3.8",
   "websiteUrl": "https://scrutifai.com",
   "repository": {
     "url": "https://github.com/scrutifai/scrutifai",
