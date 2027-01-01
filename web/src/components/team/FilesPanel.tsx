@@ -8,7 +8,7 @@ import { t } from '../../i18n'
 import { pageEnv, pollWhileVisible } from '../../poll'
 import { filesTree, hiddenFile, newestFirst, sameJson, type TeamFiles, type TeamMember, type TeamResults } from '../../team'
 import { canSaveNow, copiedFiles, copySummary } from '../../teamFiles'
-import AllFiles, { DownloadButton, Icon, Spinner, Tree } from './AllFiles'
+import AllFiles, { DownloadButton, FolderButton, Icon, Spinner, Tree } from './AllFiles'
 import Results from './Results'
 import type { TeamSource } from './source'
 
@@ -129,7 +129,9 @@ function SaveNow({ source, members }: { source: TeamSource; members: TeamMember[
           {t('Save files now')}
         </button>
         {sum.state === 'saved' && files > 0 && (
-          <DownloadButton source={source} req={{ kind: 'zip', scope: 'all' }} label={t('Download everything')} text={t('Download everything')} />
+          <FolderButton source={source} scope="all" label={t('Open folder')} text>
+            <DownloadButton source={source} req={{ kind: 'zip', scope: 'all' }} label={t('Download everything')} text={t('Download everything')} />
+          </FolderButton>
         )}
       </div>
       {busy || sum.state === 'saving' ? (
@@ -185,7 +187,7 @@ function FilesPanel({
       </div>
       <div className="team-files-body">
         {stopped && <p className="team-saved">{t('The team has stopped. These are the saved files.')}</p>}
-        <Results results={stopped ? results : live} compact />
+        <Results results={stopped ? results : live} source={source} compact />
         {!stopped && <SaveNow source={source} members={members} />}
         {stopped ? <AllFiles source={source} members={members} /> : <LiveFiles source={source} sharedFrom={sharedFrom} />}
         {!stopped && copiedFiles(members) > 0 && <AllFiles source={source} members={members} title={t('Saved copy')} />}

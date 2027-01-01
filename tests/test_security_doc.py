@@ -22,11 +22,13 @@ def test_security_md_says_what_the_spec_asks():
     # record of command lines, and the two settings that change where ScrutifAI's parts are downloaded from,
     # 1360 before it said where npm looks for programs first when `npx scrutifai up` is typed on Windows (RF-1c),
     # 1400 before it said that package downloads are checked against the OpenSSF list of harmful packages,
-    # 1450 before it said where a pasted GitHub token is kept and who can read it
+    # 1450 before it said where a pasted GitHub token is kept and who can read it,
+    # 1550 before it said where Open folder writes, where it fetches from and that it only opens a folder
     assert "SCRUTIFAI_REGISTRY" in text and "SCRUTIFAI_VERSION" in text
     assert "OpenSSF" in text
     assert "GitHub access token" in text and "Contents permission" in text
-    assert len(text.split()) < 1550
+    assert "only into the folder `ScrutifAI` in your home folder" in text and "only ever opens a folder" in low
+    assert len(text.split()) < 1625
 
 
 def test_security_md_names_every_way_in():

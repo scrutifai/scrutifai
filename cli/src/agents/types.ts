@@ -42,6 +42,7 @@ export interface HelperCall {
   deps: HelperDeps;
 }
 
-/** A returned string is the final message. A thrown Error fails the request with its message. */
-export type KindResult = void | string | { ok?: boolean; message?: string; result?: unknown };
+/** A returned string is the final message. A thrown Error fails the request with its message. `gone`: the request
+ *  has ended on the server already (its asker stopped it), so the helper does not report an end for it. */
+export type KindResult = void | string | { ok?: boolean; message?: string; result?: unknown; gone?: boolean };
 export type KindHandler = (payload: Record<string, unknown>, call: HelperCall) => Promise<KindResult>;

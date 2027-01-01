@@ -170,6 +170,12 @@ test('teamPayload: the task and each member\'s agent; a member with no choice ge
   assert.equal(teamPayload('T', ['claude|claude-opus-5-5'], choices, 'cloud', undefined, true)!.subagents, true)
   assert.equal('subagents' in teamPayload('T', ['claude|claude-opus-5-5'], choices, 'local', undefined, false)!, false)
   assert.equal('subagents' in teamPayload('T', ['claude|claude-opus-5-5'], choices, 'local')!, false)
+  // the files added before the start are named only when there are some, and only for a team on this PC
+  const files = ['teams/ab12cd34/brief.pdf', 'teams/ab12cd34/data/sales.csv']
+  assert.deepEqual(teamPayload('T', ['claude|claude-opus-5-5'], choices, 'local', undefined, false, files)!.files, files)
+  assert.equal('files' in teamPayload('T', ['claude|claude-opus-5-5'], choices, 'cloud', undefined, false, files)!, false)
+  assert.equal('files' in teamPayload('T', ['claude|claude-opus-5-5'], choices, 'local', undefined, false, [])!, false)
+  assert.equal('files' in teamPayload('T', ['claude|claude-opus-5-5'], choices, 'local')!, false)
 })
 
 test('the experimental bigger team: its shape goes with the request, for this PC only', () => {
@@ -211,7 +217,7 @@ test('the Start a team box has the experimental bigger team: off at first, this 
   assert.match(box, /t\('Bigger team \(experimental\)'\)/)
   assert.match(box, /t\('Every member is an AI agent that uses your own AI subscription\. A team of this size is not tested yet\.'\)/)
   assert.match(box, /disabled=\{busy \|\| !task\.trim\(\) \|\| !!tooBig \|\| !!typed\.error\}/) // typed: its GitHub repositories (github.test.ts)
-  assert.match(box, /teamPayload\(task, .*deep \? shape : undefined, subagents\)/)
+  assert.match(box, /teamPayload\(task, .*deep \? shape : undefined, subagents, files\)/) // files: startFiles.test.ts
 })
 
 test('teamIdOf: the new team\'s id from the PC\'s answer', () => {
@@ -472,6 +478,7 @@ const STRINGS = [
   "Model",
   "Loading...",
   "Starting…",
+  "Uploading {name}…", // a file added before the start goes to Files (its own lines: startFiles.test.ts)
   "Subagents", // its help line is SUBAGENTS_HELP in teamHelpers.ts, which teamHelpersStrings.test.ts checks
 ]
 const BOXES = ['./components/o1/LocalAgents.tsx', './components/o1/StartTeam.tsx'].map(read).join('\n')

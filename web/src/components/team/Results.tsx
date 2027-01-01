@@ -2,18 +2,24 @@
 // the team's final folder when it delivered none. Pictures show a small thumbnail the server made, loaded lazily; a
 // big picture is never loaded into the page. Each file is a signed link the browser downloads (checked first, so an
 // error shows here instead of being saved as a file), and once the team has stopped every result downloads as one zip.
+// On the person's own PC the zip's place has Open folder: the results are put in a normal folder of the PC.
 import { memo } from 'react'
 import { t } from '../../i18n'
 import { formatSize, type TeamResults } from '../../team'
-import { DownloadButton, Icon, Spinner } from './AllFiles'
+import { DownloadButton, FolderButton, Icon, Spinner } from './AllFiles'
+import type { TeamSource } from './source'
 
-function Results({ results, compact = false }: { results: TeamResults | null; compact?: boolean }) {
+function Results({ results, source, compact = false }: { results: TeamResults | null; source: TeamSource; compact?: boolean }) {
   const Head = compact ? 'h3' : 'h2'
   return (
     <section className={`team-results${compact ? ' is-compact' : ''}`} aria-label={t('Results')}>
       <div className="team-results-head">
         <Head>{t('Results')}</Head>
-        {results?.zip_url && <DownloadButton url={results.zip_url} label={t('Download all results')} text={t('Download all results')} />}
+        {results?.zip_url && (
+          <FolderButton source={source} scope="results" label={t('Open folder')} text>
+            <DownloadButton url={results.zip_url} label={t('Download all results')} text={t('Download all results')} />
+          </FolderButton>
+        )}
       </div>
       {!results ? (
         <p className="team-empty">{t('Loading…')}</p>

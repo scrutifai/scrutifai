@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { TEAM_STRINGS, type TeamMember } from './team.ts'
 import {
-  ADD_BATCH, addedLine, canSaveNow, checkLink, copiedFiles, copySummary, droppedFiles, shownPath, teamUploadPath, uploadTarget,
+  ADD_BATCH, DOWNLOAD_STARTED, PLAIN_REASONS, STARTED_SHOWN_MS, addedLine, canSaveNow, checkLink, copiedFiles, copySummary, downloadNote, droppedFiles, shownPath, teamUploadPath,
+  uploadTarget,
   type DropEntry,
 } from './teamFiles.ts'
 
@@ -127,4 +128,87 @@ test('a download link is opened up to its headers first: a file goes on, an erro
   const big = new Response(JSON.stringify({ detail: 'the file could not be copied: boom' }), { status: 502, headers: { 'content-type': 'application/json' } })
   await assert.rejects(checkLink('/x', answer(big)), { message: 'the file could not be copied: boom' })
   await assert.rejects(checkLink('/x', answer(new Response('<html>', { status: 504 }))), { message: '' })
+})
+
+// A window with no downloads bar (ScrutifAI's own window, opened by the start command) gives no sign that a download
+// began. The page says it itself, and says where the file goes.
+test('on the person\'s own PC a download that began says so and where to look; a failed one says why, in red', () => {
+  assert.equal(downloadNote('idle', '', true), null)
+  assert.equal(downloadNote('busy', '', true), null)
+  assert.deepEqual(downloadNote('started', '', true), { text: DOWNLOAD_STARTED, translate: true, bad: false, place: 'over' })
+  assert.match(DOWNLOAD_STARTED, /Downloads folder/)
+  // the server's own words are shown as they are, not looked up
+  assert.deepEqual(downloadNote('failed', 'the file could not be copied: boom', true), { text: 'the file could not be copied: boom', translate: false, bad: true, place: 'beside' })
+  assert.deepEqual(downloadNote('failed', '', true), { text: 'Could not download. Try again.', translate: true, bad: true, place: 'beside' })
+  // an old reason is not shown for a download that began
+  assert.equal(downloadNote('started', 'old reason', true)?.text, DOWNLOAD_STARTED)
+})
+
+test('on our servers nothing changes: a download that began shows no line, and a failed one says why as before', () => {
+  assert.equal(downloadNote('started', '', false), null)
+  assert.equal(downloadNote('idle', '', false), null)
+  assert.deepEqual(downloadNote('failed', 'boom', false), { text: 'boom', translate: false, bad: true, place: 'beside' })
+  assert.deepEqual(downloadNote('failed', '', false), { text: 'Could not download. Try again.', translate: true, bad: true, place: 'beside' })
+})
+
+test('the download line is in TEAM_STRINGS and in every language file, and the button shows it', () => {
+  assert.ok((TEAM_STRINGS as readonly string[]).includes(DOWNLOAD_STARTED))
+  for (const lang of ['ar-PS', 'ar-SD', 'so', 'tr', 'ur']) {
+    const dict = JSON.parse(readFileSync(new URL(`./locales/${lang}.json`, import.meta.url), 'utf-8')) as Record<string, string>
+    assert.ok(dict[DOWNLOAD_STARTED]?.trim(), lang)
+  }
+  const button = readFileSync(new URL('./components/team/AllFiles.tsx', import.meta.url), 'utf-8')
+  assert.match(button, /setState\('started'\)/)
+  assert.match(button, /downloadNote\(state, why, openOnThisPc\(OPEN_EDITION, location\.origin\)\)/) // the sign More computers uses
+  assert.match(button, /role="status"/) // read out by a screen reader when it appears
+  // it goes away by itself
+  assert.match(button, /setTimeout\(\(\) => setState\('idle'\), STARTED_SHOWN_MS\)/)
+  assert.ok(STARTED_SHOWN_MS >= 5000 && STARTED_SHOWN_MS <= 15000)
+})
+
+// Seen on a Linux PC, in ScrutifAI's own window (Chromium started with --app=): the line beside the button pushed
+// "Download everything" to another row and made a narrow row of the Files panel taller, so for eight seconds the
+// buttons were somewhere else, and it was small and grey. So the line for a download that began is drawn over the
+// page, at the bottom of the window: nothing in the page moves, and it is plain to see.
+test('the line for a download that began is drawn over the page and moves nothing; a failure stays beside its button', () => {
+  const button = readFileSync(new URL('./components/team/AllFiles.tsx', import.meta.url), 'utf-8')
+  // out of the row: a child of the page's body, not of the row the button is in
+  assert.match(button, /note\?\.place === 'over' &&/)
+  assert.match(button, /createPortal\(\s*<div className="team-download-said" role="status">[\s\S]*?<\/div>,\s*document\.body,?\s*\)/)
+  // the failure line is still in the row, in red
+  assert.match(button, /<span className="team-file-note is-bad" role="status">/)
+  // the Download button itself has no line of the old kind in its row (Open folder, further down the file, has its own)
+  const own = button.slice(button.indexOf('export function DownloadButton('), button.indexOf('// Open folder, on the person'))
+  assert.ok(own.length > 500)
+  assert.doesNotMatch(own, /is-ok/)
+  const css = readFileSync(new URL('./team.css', import.meta.url), 'utf-8')
+  const rule = /\.team-download-said \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  assert.match(rule, /position: fixed/) // over the page: it takes no room in it
+  assert.match(rule, /bottom: /)
+  assert.match(rule, /pointer-events: none/) // never in the way of a press
+  assert.match(rule, /max-width: calc\(100vw - 32px\)/) // a narrow window shows it whole, on more lines
+  assert.doesNotMatch(rule, /var\(--tp-/) // it is outside the team page, where the page's own colours are not set
+  // big enough to read: the row's own notes are 11px
+  assert.ok(Number(/font-size: (\d+)px/.exec(rule)?.[1]) >= 14)
+})
+
+// Seen after an unclean stop: "Download everything" answered the server's raw line "no saved files here".
+test('a reason of the server that a person can meet is said in plain words, in every language', () => {
+  assert.deepEqual(downloadNote('failed', 'no saved files here', true), {
+    text: 'There are no saved files to download here.', translate: true, bad: true, place: 'beside',
+  })
+  assert.deepEqual(downloadNote('failed', 'file not found', false), {
+    text: 'This file is not saved.', translate: true, bad: true, place: 'beside',
+  })
+  assert.equal(downloadNote('started', 'no saved files here', true)?.text, DOWNLOAD_STARTED)
+  // the server still says exactly these
+  const server = readFileSync(new URL('../../api/team_results.py', import.meta.url), 'utf-8') + readFileSync(new URL('../../api/teams.py', import.meta.url), 'utf-8')
+  for (const [raw, plain] of Object.entries(PLAIN_REASONS)) {
+    assert.ok(server.includes(`"${raw}"`), raw)
+    assert.ok((TEAM_STRINGS as readonly string[]).includes(plain), plain)
+    for (const lang of ['ar-PS', 'ar-SD', 'so', 'tr', 'ur']) {
+      const dict = JSON.parse(readFileSync(new URL(`./locales/${lang}.json`, import.meta.url), 'utf-8')) as Record<string, string>
+      assert.ok(dict[plain]?.trim(), `${lang}: ${plain}`)
+    }
+  }
 })

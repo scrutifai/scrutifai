@@ -199,6 +199,11 @@ class TeamRunner(FakeRunner):
             return
         yield from super().iter_files(c, root)
 
+    def list_names(self, c, root):
+        if root == dr.TEAM_DIR:
+            return [path for path, _ in self.team_files]
+        return super().list_names(c, root)
+
 
 def _team_sup(lead: bool):
     sup, runner, harness, uploads, sent, log = _make(outputs=[("a.txt", b"1")])

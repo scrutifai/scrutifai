@@ -1,10 +1,16 @@
 // The working files, apart from the results: a collapsed "All files" with one row per computer, each opened on demand
 // (its saved files are asked for only then), folders collapsed, long folders shown a hundred rows at a time, and
 // lock files and backups hidden unless "Show hidden files" is on. Every download is a link the browser saves itself;
-// a computer or a folder downloads as one zip, streamed by the server.
-import { memo, useEffect, useMemo, useState } from 'react'
+// a computer or a folder downloads as one zip, streamed by the server. On the person's own PC the place of each zip
+// has Open folder (FolderButton): the files are put in a normal folder of the PC and that folder is opened.
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { OPEN_EDITION } from '../../addon/open.ts'
+import { openOnThisPc } from '../../connect.ts'
 import { t } from '../../i18n'
+import { SAY as FOLDER_SAY, clearsItself, endLines, folderOffered, stepLine, type FolderEnd, type FolderOpts, type FolderStep, type Line } from '../../openFolder'
 import { ROWS_STEP, formatSize, outputTree, shownRows, zipScope, type FileNode, type LinkRequest, type MemberOutputs, type TeamMember } from '../../team'
+import { STARTED_SHOWN_MS, downloadNote, type DownloadState } from '../../teamFiles'
 import { download, saveChecked, type TeamSource } from './source'
 
 export const Icon = {
@@ -24,6 +30,12 @@ export const Icon = {
       <path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" />
     </svg>
   ),
+  open: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 18V6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h7.4A1.5 1.5 0 0 1 20 8.5V10" />
+      <path d="M3 18.5 5.6 11a1.5 1.5 0 0 1 1.4-1h13.3a1 1 0 0 1 .95 1.3l-2.2 6.7a1.5 1.5 0 0 1-1.4 1H4a1 1 0 0 1-1-.5z" />
+    </svg>
+  ),
 }
 
 export function Spinner() {
@@ -32,25 +44,45 @@ export function Spinner() {
 
 // One download: asks for a signed link, then the browser saves it. Its own state, so pressing it redraws only it.
 // `url`: a signed link the page already has (Results). A failed download shows the server's message when it gave one.
+// On the person's own PC, one that began says so and where to look: a window with no downloads bar shows nothing by
+// itself (teamFiles.ts). That line is drawn over the page, at the bottom of the window, as a child of the page's
+// body: it takes no room in the row, so no button moves.
 type Target = { source: TeamSource; req: LinkRequest } | { url: string }
 
 export function DownloadButton(props: Target & { label: string; text?: string }) {
   const { label, text } = props
-  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle')
+  const [state, setState] = useState<DownloadState>('idle')
   const [why, setWhy] = useState('')
+  useEffect(() => {
+    if (state !== 'started') return
+    const timer = window.setTimeout(() => setState('idle'), STARTED_SHOWN_MS)
+    return () => window.clearTimeout(timer)
+  }, [state])
   async function go() {
     setState('busy')
     try {
       await ('url' in props ? saveChecked(props.url) : download(props.source, props.req))
-      setState('idle')
+      setState('started')
     } catch (e) {
       setWhy((e as Error).message)
       setState('failed')
     }
   }
+  const note = downloadNote(state, why, openOnThisPc(OPEN_EDITION, location.origin))
   return (
     <>
-      {state === 'failed' && <span className="team-file-note is-bad">{why || t('Could not download. Try again.')}</span>}
+      {note?.place === 'beside' && (
+        <span className="team-file-note is-bad" role="status">
+          {note.translate ? t(note.text) : note.text}
+        </span>
+      )}
+      {note?.place === 'over' &&
+        createPortal(
+          <div className="team-download-said" role="status">
+            {note.translate ? t(note.text) : note.text}
+          </div>,
+          document.body,
+        )}
       <button
         type="button"
         className={text ? 'team-btn' : 'team-icon-btn'}
@@ -62,6 +94,141 @@ export function DownloadButton(props: Target & { label: string; text?: string })
         {Icon.down}
         {text}
       </button>
+    </>
+  )
+}
+
+// Open folder, on the person's own PC only (openFolder.ts): in the place of a zip's Download button. One press asks
+// this PC to put the files of the zip's scope in a normal folder and to open it. A line says how far the copy is, and
+// Stop ends it. Before more than 2 GB is copied the size is said and the person is asked once.
+// `children` is the zip's own Download button: it is all there is on ScrutifAI's servers, and on the person's own PC
+// it comes back beside a folder that could not be opened (no program of ScrutifAI's answered, or the copy failed).
+//
+// What Open folder says is drawn over the page, at the bottom of the window, with its Stop, Copy, Cancel and Close
+// (as the line of a download that began): it takes no room in the row, so no button moves and a narrow row is not
+// squeezed. The lines of several buttons stand one above the other in one holder, a child of the page's body. A press
+// of any Open folder button takes away the plain "Opened" lines of the others, so they do not pile up.
+// The zip's button that comes back stands in one group with Open folder: the two stay side by side at the row's end,
+// and in a narrow row the group goes on two lines inside the row, so Open folder is never pushed out of it.
+const FOLDER_SHOWN_MS = 15_000
+const FOLDER_SAID_ID = 'team-folder-said-all'
+const FOLDER_PRESSED = new EventTarget()
+const said = (l: Line) => (l.translate === false ? l.text : t(l.text, l.vars))
+
+function folderSaidHolder(): HTMLElement {
+  let el = document.getElementById(FOLDER_SAID_ID)
+  if (!el) {
+    el = document.createElement('div')
+    el.id = FOLDER_SAID_ID
+    el.className = 'team-folder-said-all'
+    document.body.appendChild(el)
+  }
+  return el
+}
+
+export function FolderButton({ source, scope, label, text, children }: { source: TeamSource; scope: string; label: string; text?: boolean; children: ReactNode }) {
+  if (!source.folder || !folderOffered(OPEN_EDITION, location.origin)) return <>{children}</>
+  return (
+    <FolderPress folder={source.folder} scope={scope} label={label} text={text}>
+      {children}
+    </FolderPress>
+  )
+}
+
+function FolderPress({ folder, scope, label, text, children }: {
+  folder: (scope: string, opts: FolderOpts) => Promise<FolderEnd>
+  scope: string
+  label: string
+  text?: boolean
+  children: ReactNode
+}) {
+  const [step, setStep] = useState<FolderStep | null>(null) // this PC is working on the press
+  const [end, setEnd] = useState<FolderEnd | null>(null)
+  const [stopping, setStopping] = useState(false)
+  const [closed, setClosed] = useState(false) // the person closed the line of the end
+  const stop = useRef({ wanted: false })
+  const left = useRef({ aborted: false })
+  useEffect(() => {
+    const mark = { aborted: false }
+    left.current = mark
+    return () => {
+      mark.aborted = true
+    }
+  }, [])
+  useEffect(() => {
+    if (!end || !clearsItself(end)) return
+    const timer = window.setTimeout(() => setEnd(null), FOLDER_SHOWN_MS)
+    return () => window.clearTimeout(timer)
+  }, [end])
+  useEffect(() => {
+    const tidy = () => setEnd((e) => (e && clearsItself(e) ? null : e))
+    FOLDER_PRESSED.addEventListener('press', tidy)
+    return () => FOLDER_PRESSED.removeEventListener('press', tidy)
+  }, [])
+
+  async function go(big = false) {
+    const mark = left.current
+    FOLDER_PRESSED.dispatchEvent(new Event('press'))
+    stop.current = { wanted: false }
+    setStopping(false)
+    setClosed(false)
+    setEnd(null)
+    setStep({ step: 'asking' })
+    let got: FolderEnd
+    try {
+      got = await folder(scope, { big, stop: stop.current, signal: mark, onStep: (s) => !mark.aborted && setStep(s) })
+    } catch (e) {
+      got = { kind: 'failed', message: (e as Error).message }
+    }
+    if (mark.aborted) return
+    setStep(null)
+    setEnd(got)
+  }
+
+  const shown = end ? endLines(end) : null
+  return (
+    <>
+      {(step || (shown && !closed)) &&
+        createPortal(
+          <div className={`team-folder-said${shown?.bad ? ' is-bad' : ''}`} role="status">
+            <span>{step ? said(stepLine(step)) : shown?.lines.map(said).join(' ')}</span>
+            {step && (
+              <button
+                type="button"
+                disabled={stopping}
+                onClick={() => {
+                  stop.current.wanted = true
+                  setStopping(true)
+                }}
+              >
+                {t(FOLDER_SAY.stop)}
+              </button>
+            )}
+            {end?.kind === 'ask' && (
+              <>
+                <button type="button" onClick={() => void go(true)}>
+                  {t(FOLDER_SAY.copy)}
+                </button>
+                <button type="button" onClick={() => setEnd(null)}>
+                  {t(FOLDER_SAY.cancel)}
+                </button>
+              </>
+            )}
+            {end && end.kind !== 'ask' && !clearsItself(end) && (
+              <button type="button" onClick={() => setClosed(true)}>
+                {t(FOLDER_SAY.close)}
+              </button>
+            )}
+          </div>,
+          folderSaidHolder(),
+        )}
+      <span className="team-folder-buttons">
+        {shown?.download && children}
+        <button type="button" className={text ? 'team-btn' : 'team-icon-btn'} aria-label={label} title={label} disabled={step !== null} onClick={() => void go()}>
+          {Icon.open}
+          {text && t(FOLDER_SAY.open)}
+        </button>
+      </span>
     </>
   )
 }
@@ -116,7 +283,11 @@ export function Tree({
                 {n.files === 1 ? t('1 file') : t('{n} files', { n: n.files })} · {formatSize(n.size)}
               </span>
             </button>
-            {zip && <DownloadButton source={zip.source} req={zip.req} label={t('Download the folder {name}', { name: n.name })} />}
+            {zip && (
+              <FolderButton source={zip.source} scope={zip.req.kind === 'zip' ? zip.req.scope : ''} label={t(FOLDER_SAY.openNamed, { name: n.name })}>
+                <DownloadButton source={zip.source} req={zip.req} label={t('Download the folder {name}', { name: n.name })} />
+              </FolderButton>
+            )}
           </div>
           {isOpen && n.children.length > 0 && <ul>{rows(n.children, n.path, depth + 1)}</ul>}
         </li>
@@ -186,7 +357,9 @@ function Computer({ source, m, showHidden }: { source: TeamSource; m: TeamMember
           </span>
         </button>
         {!saving && count > 0 && (
-          <DownloadButton source={source} req={{ kind: 'zip', scope: zipScope(m.label) }} label={t('Download all')} />
+          <FolderButton source={source} scope={zipScope(m.label)} label={t(FOLDER_SAY.openOf, { name: m.label })}>
+            <DownloadButton source={source} req={{ kind: 'zip', scope: zipScope(m.label) }} label={t('Download all')} />
+          </FolderButton>
         )}
       </div>
       {open && !saving && (

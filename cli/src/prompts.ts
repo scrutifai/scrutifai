@@ -16,6 +16,12 @@ export function helpersNote(on: boolean): string {
     + '   computer\'s card. Use them for parts that need no screen, and keep the screen work and all messages yourself.\n';
 }
 
+/** A brief or a task, then the server's line about the owner's files on the member's computer (which files, and
+ *  where), when it has any. The first prompt says it, as a later upload's note says it. */
+export function withFiles(text: string, note?: string | null): string {
+  return note ? `${text}\n\n${note}` : text;
+}
+
 export const AUTO_OFF = 'Auto start is off: workers start only when the owner presses **Start workers** on the team page.';
 
 /** The task of a worker that started with the team (chosen on the start form): the Lead has not given it one yet. It

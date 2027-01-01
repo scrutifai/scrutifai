@@ -40,6 +40,8 @@ export const START_AGAIN = 'Start again'
 export const STARTING = 'Starting…'
 export const WHAT_COMES_BACK = 'Each computer comes back with its own files. The shared folder and the chat come back too.'
 export const PROGRAMS_NOT_KEPT = 'Programs installed outside the home folder are not kept.'
+// Shown with Start again when a computer stopped suddenly and its own last files are not what is saved here.
+export const LOST_COME_BACK = 'Start again brings the computers back with all their files.'
 export const HELD = 'This team keeps {size} on disk until you delete it.'
 export const HELD_PLAIN = 'This team keeps {size} on disk.'
 export const HELD_ROW = '{size} kept on disk'
@@ -83,6 +85,7 @@ export const STRINGS = [
   START_AGAIN,
   WHAT_COMES_BACK,
   PROGRAMS_NOT_KEPT,
+  LOST_COME_BACK,
   HELD,
   HELD_ROW,
   DELETE_TEAM,

@@ -8,6 +8,8 @@ export interface MockMember {
   /** Since when it has a message its agent has not had (a server from before it: absent). */
   unread_since?: string | null;
   agent?: { state: 'none' | 'started' | 'failed' | 'reconnecting'; detail: string | null };
+  /** The owner's files on its computer, as the server words it for the agent (api/teams.py files_note). */
+  files_note?: string | null;
 }
 export interface MockTeam {
   id: string; name: string; created_at: string; stopped_at: string | null; watch_url: string; url: string;
@@ -144,7 +146,10 @@ export async function startMockApi(webUrl = 'http://web.test'): Promise<MockApi>
     if (req.method === 'POST' && p === '/teams') {
       const id = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
       const members: MockMember[] = [{ label: 'Lead', role: 'lead', run_id: `run-lead-${n}`, status: 'starting',
-        model: null, task: null, agent: { state: 'none', detail: null } }];
+        model: null, task: null, agent: { state: 'none', detail: null },
+        // As the server words it (api/teams.py files_note): only the Lead starts with the team's files.
+        files_note: Array.isArray(parsed.files) && parsed.files.length
+          ? `The owner added these files: ${parsed.files.join(', ')}. They are in /home/agent/files.` : null }];
       for (let i = 1; i <= (parsed.workers ?? 0); i++) {
         members.push({ label: `W${i}`, role: 'worker', run_id: `run-w${i}-${n}`, status: 'starting', model: null, task: null,
           agent: { state: 'none', detail: null } });

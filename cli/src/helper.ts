@@ -6,7 +6,7 @@
 // Kinds: `install_agent`, `agent_status`, `list_local_models` (agents/tools.ts, agents/local-models.ts) and
 // `start_team` (agents/team.ts), `continue_team` (agents/continue-team.ts) and `forget_team`
 // (agents/forget-team.ts). Another module adds its own with `registerKind`: `cloud_login` (helper_cloud.ts),
-// `connect_status` and `connect_tool` (helper_connect.ts).
+// `connect_status` and `connect_tool` (helper_connect.ts), `open_folder` (helper_folder.ts).
 //
 // Safety. A request's payload comes from a web page, so every request is checked with `checkPayload`
 // (agents/validate.ts) before the handler of its kind runs: a tool, model, provider, address or name that is not plain
@@ -165,12 +165,15 @@ async function handle(ctx: Ctx, opts: HelperOpts, deps: HelperDeps, req: Claimed
   // "Still working", so the server does not fail a long sign-in or install as a helper that went away.
   const beat = setInterval(() => { void api.post(`/local/helper/${req.id}/beat`).catch(() => undefined); }, deps.heartbeatMs ?? HEARTBEAT_MS);
   let report: Report;
+  let gone = false; // the asker ended the request itself (the page's Stop): there is no end to report
   try {
     if (!handler) report = { ok: false, message: UNKNOWN_KIND };
     else {
       try {
         checkPayload(payload); // before anything else, for every kind
-        report = reportOf(await handler(payload, call));
+        const out = await handler(payload, call);
+        report = reportOf(out);
+        gone = Boolean(out) && typeof out === 'object' && out.gone === true;
       } catch (e) {
         report = { ok: false, message: (e as Error)?.message || 'Something went wrong on this PC. Try again.' };
       }
@@ -180,6 +183,7 @@ async function handle(ctx: Ctx, opts: HelperOpts, deps: HelperDeps, req: Claimed
   report.message = report.message.slice(0, 2000);
   if (report.result !== undefined && JSON.stringify(report.result).length > RESULT_MAX) report = { ok: false, message: TOO_BIG };
   if (report.message) ctx.out(report.message);
+  if (gone) return;
   // The end must reach the server, or the page waits for nothing: a few tries through a short drop.
   for (let n = 0; n < 5; n++) {
     try { await api.post(`/local/helper/${req.id}/done`, report); return; } catch (e) {

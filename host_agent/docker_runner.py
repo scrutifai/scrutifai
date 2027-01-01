@@ -22,6 +22,7 @@ import os
 import posixpath
 import socket
 import tarfile
+import threading
 import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -57,6 +58,11 @@ HOME_DIR = "/home/agent"
 # Team saving: the label of a kept volume (its value is the team's id), and on a member's home volume the run's id.
 KEPT = f"{LABEL}.kept"
 KEPT_RUN = f"{LABEL}.kept.run"
+# Where `open_kept` shows a kept run's home and its team's shared folder, read-only, after the computer has gone.
+KEPT_HOME = "/kept-home"
+KEPT_TEAM = "/kept-team"
+KEPT_READ_SECONDS = 6 * 3600  # the reading container ends by itself after this long, whatever happens to this agent
+LIST_NAMES_SECONDS = 30  # a save waits no longer than this for the names of the files (`list_names`)
 # A kept home that ended without a clean stop may hold the locks of programs that are no longer running. A browser
 # that finds its lock says the profile is in use on another computer. Removed once, before anything is opened.
 STALE_LOCKS = (
@@ -118,6 +124,12 @@ def network_name(run_id: str) -> str:
 
 def team_volume_name(team_id: str) -> str:
     return f"{NAME_PREFIX}team-{team_id}"
+
+
+def kept_reader_name(run_id: str) -> str:
+    """The container that only reads a kept run's files (`open_kept`). Never the run's own container name, so a
+    start again of the run (`_remove_run`) and this reading do not take each other's container."""
+    return f"{container_name(run_id)}-kept"
 
 
 def home_volume_name(run_id: str) -> str:
@@ -360,6 +372,43 @@ class DockerRunner:
             if isinstance(size, int) and size >= 0:
                 out[v.get("Name")] = size
         return out
+
+    def has_kept_home(self, run_id: str) -> bool:
+        """Whether this host keeps a home folder for the run (nothing is measured, unlike `kept_volumes`)."""
+        try:
+            self.client.volumes.get(home_volume_name(run_id))
+            return True
+        except NotFound:
+            return False
+
+    def open_kept(self, run_id: str, team: str | None = None) -> Container:
+        """A short container that only reads the files a kept run left, after its computer has gone (an unclean end):
+        the run's home volume at KEPT_HOME and, with `team`, the team's shared volume at KEPT_TEAM, both read-only. No
+        network, no capability, the desktop user. Raises NotFound when no home is kept for the run. End it with
+        `close_kept`. It carries LABEL, so the clean-up at this agent's next start removes one that was left."""
+        self.client.volumes.get(home_volume_name(run_id))  # NotFound: nothing is kept for this run
+        volumes = {home_volume_name(run_id): {"bind": KEPT_HOME, "mode": "ro"}}
+        if team:
+            try:
+                self.client.volumes.get(team_volume_name(team))
+                volumes[team_volume_name(team)] = {"bind": KEPT_TEAM, "mode": "ro"}
+            except NotFound:
+                pass
+        self.close_kept(run_id)
+        return self.client.containers.run(
+            image=IMAGE, name=kept_reader_name(run_id), entrypoint=["sleep"], command=[str(KEPT_READ_SECONDS)],
+            detach=True, user="1000:1000", network_mode="none", read_only=True, labels={LABEL: run_id},
+            security_opt=["no-new-privileges"], cap_drop=["ALL"], volumes=volumes,
+        )
+
+    def close_kept(self, run_id: str) -> None:
+        """Remove the reading container of `open_kept`, if there is one. No volume is touched. Never raises."""
+        try:
+            self.client.containers.get(kept_reader_name(run_id)).remove(force=True)
+        except NotFound:
+            pass
+        except APIError as e:
+            log.warning("removing container %s: %s", kept_reader_name(run_id), e)
 
     def remove_kept(self, team_id: str) -> list[str]:
         """Delete the kept volumes of a team (the team was deleted). Returns their names. Raises when a computer still
@@ -667,6 +716,31 @@ class DockerRunner:
             return
         for path, size, mtime, f in self._iter_tar(c, root, ["."]):
             yield (path[2:] if path.startswith("./") else path), size, mtime, f
+
+    def list_names(self, c: Container, root: str, deadline_s: float = LIST_NAMES_SECONDS) -> list[str]:
+        """The path of every regular file under `root`, relative to it, as `iter_files` names them. Nothing for a
+        missing root. Names only: no file is read. Raises TimeoutError when Docker has not answered after
+        `deadline_s`: Docker's own call waits for the end of the command's output with no limit of time, and it is
+        made in the middle of a save (seen once: a stop that saved two files and then nothing more, until the host
+        agent was started again). So the call is made apart, and the save goes on without the names."""
+        got: list = []
+
+        def ask() -> None:
+            try:
+                got.append(c.exec_run(["find", root, "-type", "f", "-printf", "%P\\0"], demux=True, workdir="/"))
+            except BaseException as e:  # noqa: BLE001  (raised below, where the names were asked for)
+                got.append(e)
+
+        asker = threading.Thread(target=ask, name="list-names", daemon=True)
+        asker.start()
+        asker.join(deadline_s)
+        if not got:
+            raise TimeoutError(f"no list of the files under {root} after {deadline_s} s")
+        r = got[0]
+        if isinstance(r, BaseException):
+            raise r
+        out = (r.output[0] if isinstance(r.output, tuple) else r.output) or b""
+        return [n.decode("utf-8", "surrogateescape") for n in out.split(b"\0") if n]
 
     def iter_previews(self, c: Container) -> Iterator[tuple[str, int, IO]]:
         """The preview files the preview script wrote, with paths relative to its out folder."""

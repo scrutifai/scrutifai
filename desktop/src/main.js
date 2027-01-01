@@ -9,16 +9,18 @@
 //    its three buttons. It never navigates anywhere.
 //  - ScrutifAI's own pages: a view on top of it with no preload at all, a persistent session of its own, and the
 //    navigation rule of src/navigation.js: only the install's own origin loads here.
-// What happens when (starting, running, stopping, failed) is decided in src/state.js, and the rules of the pages,
-// sessions and messages are in src/wiring.js. This file only does what they say.
+// What happens when (starting, running, stopping, failed) is decided in src/state.js, the rules of the pages,
+// sessions and messages are in src/wiring.js, and what becomes of a file a page downloads is in src/downloads.js.
+// This file only does what they say.
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, Tray, Menu, shell, session, ipcMain } = require('electron');
+const { app, BrowserWindow, WebContentsView, Tray, Menu, Notification, shell, session, ipcMain } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { startTool, freshLink } = require('./child.js');
+const { guardDownloads } = require('./downloads.js');
 const { openLog } = require('./log.js');
 const { keyAction, sameOrigin } = require('./navigation.js');
 const { setup } = require('./setup.js');
@@ -231,6 +233,15 @@ function run() {
     } catch { /* no note: the tray icon is still there */ }
   }
 
+  /** A short note for the person, with no window and no button: `{ title, content }`. On Windows by the clock, as
+   *  the note above. Elsewhere the desktop's own note. */
+  function sayByTheClock(note) {
+    try {
+      if (process.platform === 'win32' && tray) tray.displayBalloon({ iconType: 'warning', title: note.title, content: note.content });
+      else if (Notification.isSupported()) new Notification({ title: note.title, body: note.content }).show();
+    } catch { /* no note: the log has it */ }
+  }
+
   // -- ScrutifAI's own pages ----------------------------------------------------------------------------------------
 
   /** True when the page may go to an address itself. A link to another site is handed to the user's browser, at
@@ -292,6 +303,16 @@ function run() {
   function guardSessions() {
     // ScrutifAI's pages: the clipboard and full screen, for pages of the install. Nothing else.
     guardAppSession(session.fromPartition(APP_PARTITION), { origin: () => state.origin });
+    // a file a page downloads: saved in the Downloads folder with no question, then shown there (src/downloads.js)
+    guardDownloads(session.fromPartition(APP_PARTITION), {
+      origin: () => state.origin, log: (line) => log.write(line),
+      folder: () => app.getPath('downloads'),
+      // lstat: a link that leads nowhere is a name that is taken too
+      exists: (file) => { try { fs.lstatSync(file); return true; } catch { return false; } },
+      show: (file) => shell.showItemInFolder(file),
+      say: sayByTheClock,
+      progress: (value) => { if (win && !win.isDestroyed()) win.setProgressBar(value); },
+    });
     // the start screen asks for nothing
     guardStartSession(session.fromPartition(START_PARTITION));
   }

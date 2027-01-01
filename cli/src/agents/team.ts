@@ -1,5 +1,7 @@
-// Helper kind `start_team` {task, members: [{label, tool, model}], name?, place?, layout?, subagents?}: the app's Start a team form.
+// Helper kind `start_team` {task, members: [{label, tool, model}], name?, place?, layout?, subagents?, files?}: the app's Start a team form.
 // `subagents` (true or false) is the form's Subagents switch: the team has it on from the start.
+// `files` are paths in the owner's Files on this PC's server, which the page sent there before it asked: the Lead's
+// computer starts with them in /home/agent/files. Only for a team on this PC: the servers do not have those files.
 // `layout` is the form's experimental bigger team (sub-Leads, group Leads and their workers): the Lead proposes that
 // shape and each proposal that fits starts by itself, as with `team --layout`.
 // The team is made and its agents started on this PC by the launcher (launcher.ts), each member with the tool and
@@ -22,7 +24,7 @@ import type { Conn, MemberChoice } from '../launcher.ts';
 import { agentsDir, writePrivate } from './store.ts';
 import { AGENT_TOOLS, isSignedIn, type ToolId } from './tools.ts';
 import type { HelperCall, KindResult } from './types.ts';
-import { checkPayload, isModelId, isTeamName, LABELS, layoutOf, SAY } from './validate.ts';
+import { checkPayload, filesOf, isModelId, isTeamName, LABELS, layoutOf, SAY } from './validate.ts';
 
 /** Launchers that keep running after their request ended. The helper waits for them when it stops. */
 export const TEAMS_RUNNING = new Set<Promise<unknown>>();
@@ -120,6 +122,8 @@ export async function startTeam(payload: Record<string, unknown>, call: HelperCa
   if (name !== undefined && !isTeamName(name)) throw new Error(SAY.name);
   const shape = layoutOf(payload.layout);
   const layout = shape && { sub_leads: 0, workers_each: 0, lead_workers: 0, ...shape };
+  const files = filesOf(payload.files);
+  if (files.length && place !== 'local') throw new Error(SAY.filesPlace);
   await requireSignedIn(ctx, members, found);
 
   let conn: Conn;
@@ -141,6 +145,7 @@ export async function startTeam(payload: Record<string, unknown>, call: HelperCa
       task, name, workers: members.length - 1, model: members[0].model, members, conn: c, open: false, hosted: true, signal: call.signal,
       ...(layout ? { layout } : {}),
       ...(payload.subagents === true ? { subagents: true } : {}),
+      ...(files.length ? { files } : {}),
       pollMs: deps.teamPollMs, onCreated: (t) => { made = t; resolve(t); },
     }).then(
       () => { if (!made) reject(new Error('The team could not start.')); },

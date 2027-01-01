@@ -37,6 +37,14 @@ Every member of a team is an AI agent that uses your own AI subscription, so a b
 
 From the command line the shape is `--layout <sub-Leads>x<workers each>x<group Leads each>x<workers per group Lead>[+<Lead's own workers>]`, for example `npx scrutifai team "the task" --layout 3x3x3x3+3`.
 
+### Add computers while a team works
+
+While a team works, the team bar has the button **Add computers**. Say how many more you want and, if you like, what for. The Lead gives each one a task and they start by themselves. This way the Lead can have up to 6 workers of its own, not only 3. The limits above still hold: the team never has more computers than its size limit or than the PC runs at once, and a stopped computer of the team still counts.
+
+### Subagents
+
+**Subagents** is a switch in **Start a team** and in the team's set-up panel. It is off at first. When it is on, each Claude Code agent that starts from then on may start up to 2 subagents. A subagent works on its agent's computer and gets no computer of its own. It shows as a small green square at the side of that computer's screen. Subagents use your AI subscription too.
+
 ## Start
 
 ```
@@ -187,7 +195,7 @@ Your agents are started again on this PC when the window of `npx scrutifai start
 
 **Kept for 14 days.** The kept folders of a stopped team are removed 14 days after the team was last stopped. The team's page and "Your teams" say how many days are left. After that the team cannot be started again. The team, its chat, its screen recordings and its saved files stay until you delete the team.
 
-**Delete a team.** Press Delete team on the team's row under "Your teams", or on the stopped team's page. This removes its kept folders, its chat, its screen recordings and its saved files for good. Stop a running team first. The window of `npx scrutifai start` then also removes what this PC kept for the team's agents (`~/.scrutifai/teams/<team id>`). The folder the agents worked in is yours and stays.
+**Delete a team.** Press Delete team on the team's row under "Your teams", or on the stopped team's page. This removes its kept folders, its chat, its screen recordings and its saved files for good. Stop a running team first. The window of `npx scrutifai start` then also removes what this PC kept for the team's agents (`~/.scrutifai/teams/<team id>`). The folder the agents worked in is yours and stays. So does a folder that Open folder made in `~/ScrutifAI`: see "Open folder" below.
 
 **A nearly full disk.** A computer does not start while the disk Docker uses has less than 5 GB free. ScrutifAI reads two numbers and takes the smaller one: the free space of Docker's own disk, and the free space of the drive of your PC that holds the ScrutifAI folder. With Docker Desktop, Docker's own disk is a file on your drive, and it can say it has more room than the drive has. The page says how much is free. Delete stopped teams you do not need, then try again.
 
@@ -200,6 +208,27 @@ Four lines in `~/.scrutifai/local/.env` change this. ScrutifAI reads them when i
 | `SCRUTIFAI_EXTERNAL_IDLE_STOP` | `true` stops a whole team whose agents made no call for the idle time. Its folders are kept and it can be started again. One member is never stopped alone. | `false`: a team runs until you stop it |
 | `SCRUTIFAI_IDLE_MINUTES` | The idle time, in minutes. | `60` |
 | `SCRUTIFAI_IDLE_WARN_MINUTES` | After this many idle minutes the team's page asks "Are you still there?". "I'm still here" starts the idle time again. | `30` |
+
+## Open folder
+
+A team's saved files are kept inside Docker. To use them with your own programs, press **Open folder** on the team's page. The button is where the page offers many files at once: the whole team, the team's results, one computer, or one folder. One file alone still has Download.
+
+ScrutifAI copies those files to a normal folder of your PC and opens that folder in your file manager:
+
+`~/ScrutifAI/<team name>/<computer>/...`
+
+- The files keep their names. A sign that a file name cannot have on Windows is replaced by `_`.
+- The team's results are in `~/ScrutifAI/<team name>/Results`.
+- A team that has only the name every team gets, "Team", has the day it was started in its folder's name: `Team 2026-12-31`.
+- Two teams with the same name get two folders. The second one is `<team name> (2)`.
+- Press Open folder again to bring the folder up to date. A file that is there and has not changed is not copied again.
+- The folder is yours. ScrutifAI deletes nothing in it. A file you changed stays as it is, and nothing is copied for it while the team's file is the same as before. When the team's file changed too, the team's newer copy is put beside yours with a number in its name, such as `report (2).docx`. Files you added stay.
+- For more than 2 GB the page says the size and asks first. You can stop a copy. The files copied so far stay.
+- **Delete team does not delete this folder.** Delete it yourself when you no longer want the copies.
+
+The copy is made by the window of `npx scrutifai start`, or by the ScrutifAI app, so one of them must be open. When none answers, the page says so and offers the download. Open folder is only shown when you use ScrutifAI on the PC that runs it.
+
+ScrutifAI keeps a list of what it copied in `~/.scrutifai/folders/<team id>.json`. With it, ScrutifAI can tell a file you changed from its own copy.
 
 ## Other commands
 
@@ -231,6 +260,8 @@ A new port or slot count restarts ScrutifAI, so `start` refuses it while compute
 | Saved files | Docker volume `scrutifai-local_files` |
 | The kept folders of a team | Docker volumes `scrutifai-local-home-<computer id>` and `scrutifai-local-team-<team id>` |
 | What this PC keeps for a team's agents | `~/.scrutifai/teams/<team id>` |
+| The copies Open folder made of a team's files | `~/ScrutifAI/<team name>` |
+| The list of what Open folder copied | `~/.scrutifai/folders/<team id>.json` |
 | An empty folder, only there so ScrutifAI can read your drive's free space | `~/.scrutifai/local/disk` |
 
 On Windows, `~` is your user folder, for example `C:\Users\you`.
@@ -239,7 +270,7 @@ ScrutifAI answers only on this PC: `http://127.0.0.1:8642`. Its port is publishe
 
 If the settings file is lost while the database volume is still there, `start` stops and tells you. It never makes a new database password over an old database.
 
-To remove everything, delete your stopped teams in the app first, which removes their kept folders. Then run `npx scrutifai down`, delete `~/.scrutifai/local`, and delete the four Docker volumes whose names start with `scrutifai-local_` and the Docker image `scrutifai-desktop:local`. This deletes your saved files. Delete the ScrutifAI icon by hand.
+To remove everything, delete your stopped teams in the app first, which removes their kept folders. Then run `npx scrutifai down`, delete `~/.scrutifai/local`, and delete the four Docker volumes whose names start with `scrutifai-local_` and the Docker image `scrutifai-desktop:local`. This deletes your saved files. Delete the ScrutifAI icon by hand. The folder `~/ScrutifAI` holds your own copies and stays until you delete it.
 
 ## This early version
 
@@ -281,7 +312,7 @@ For the owner, at release time. It needs PowerShell 7.
 
 1. Build the three parts as above, on the commit you release.
 2. Sign in to the registry yourself, for example `docker login ghcr.io`. The script never signs in.
-3. See what would happen: `pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.6 -WhatIf`. It checks the three parts and the sign-in, prints every command, and changes nothing.
+3. See what would happen: `pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.7 -WhatIf`. It checks the three parts and the sign-in, prints every command, and changes nothing.
 4. Run the same line without `-WhatIf`. It uploads the three parts and writes where they are into `cli/src/release.ts`.
 5. Make the three published packages public on the registry: `start` downloads without signing in.
 6. Run `npm test` in `cli`, commit `cli/src/release.ts`, and publish the command and the desktop app from that commit.

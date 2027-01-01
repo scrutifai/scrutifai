@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { api } from '../../api'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { api, removeFile, upload } from '../../api'
 import { OPEN_EDITION } from '../../addon/open.ts'
 import { t } from '../../i18n'
 import { go } from '../../router'
@@ -27,8 +27,12 @@ import {
   type BigTeam,
   type Place,
 } from '../../localAgents.ts'
+import { NAMES_TOO_LONG, addPicked, newFolder, notAddedLine, removePicked, sendPicked, sentPaths, tooLong, type Picked } from '../../startFiles.ts'
+import { droppedFiles, type DropEntry } from '../../teamFiles.ts'
 import { SUBAGENTS_HELP } from '../../teamHelpers.ts'
 import type { TeamLimits } from '../../teamSetup.ts'
+import { hasFiles, useNoFileOpen } from '../FileDrop'
+import { StartFiles } from './StartFiles'
 
 // Home's Start a team box in the open edition: the task, how many workers, and the agent each member uses. The host
 // helper on this PC makes the team and starts every member's agent (cli/src/agents/team.ts), then the team page opens.
@@ -40,6 +44,12 @@ import type { TeamLimits } from '../../teamSetup.ts'
 //
 // GitHub repositories, for a team on this PC only (github.ts): the names are checked here, and set on the team as
 // soon as this PC has made it (PUT /teams/{id}/repos). The helper's own request has no field for them.
+//
+// Files for the team, for a team on this PC only (startFiles.ts, StartFiles.tsx): chosen with Add files or Add folder,
+// or dropped anywhere on the box, then listed with their size. Start team first sends them to the owner's Files, as
+// a file dropped into a team's chat is sent, and the request names them: the Lead's computer starts with them in
+// /home/agent/files and its first prompt says so. A file that could not be sent says why and the start waits for the
+// next press, which starts the team without it.
 
 const COUNTS = [0, 1, 2, 3]
 
@@ -78,7 +88,12 @@ export function StartTeam({ onAgents }: { onAgents?: (ready: number, answered: b
   const [repoText, setRepoText] = useState('')
   const [login, setLogin] = useState<string | null | undefined>(undefined) // whose GitHub token is saved; null: none
   const [made, setMade] = useState<string | null>(null) // a team that started without its repositories
+  const [picked, setPicked] = useState<Picked[]>([]) // the files added before the start
+  const [left, setLeft] = useState(0) // files over the most a team starts with, from the last choice
+  const [over, setOver] = useState(false) // files are being dragged over the box
+  const folder = useRef('') // this box's folder under teams/ in the owner's Files, made with its first file
   const gone = useRef({ aborted: false })
+  useNoFileOpen()
 
   useEffect(() => {
     const flag = gone.current
@@ -125,15 +140,70 @@ export function StartTeam({ onAgents }: { onAgents?: (ready: number, answered: b
   const reshape = (patch: Partial<BigTeam>) => setShape((s) => ({ ...s, ...patch }))
   const withRepos = OPEN_EDITION && here && login !== undefined
   const typed = withRepos ? readRepos(repoText) : { repos: [], error: null }
+  // The files go to this PC's own server, so only a team on this PC starts with them.
+  const withFiles = here && !!choices?.length
+
+  function addFiles(items: { file: File; rel?: string }[]) {
+    if (!withFiles || busy || items.length === 0) return
+    folder.current ||= newFolder()
+    const out = addPicked(picked, items, folder.current)
+    setPicked(out.list)
+    setLeft(out.left)
+  }
+
+  function removeOne(path: string) {
+    const p = picked.find((x) => x.path === path)
+    setPicked(removePicked(picked, path))
+    setLeft(0)
+    // One that an earlier press already sent is taken out of Files again. The start request names only what is listed.
+    if (p?.state === 'sent') void removeFile(path).catch(() => undefined)
+  }
+
+  async function onDrop(e: DragEvent) {
+    e.preventDefault()
+    setOver(false)
+    if (!withFiles || busy) return
+    const entries = Array.from(e.dataTransfer.items ?? [])
+      .map((i) => (i.kind === 'file' ? (i.webkitGetAsEntry?.() as DropEntry | null) : null))
+      .filter((x): x is DropEntry => !!x)
+    const files = Array.from(e.dataTransfer.files) // read now: the drop's lists empty once this handler awaits
+    let items: { file: File; rel?: string }[]
+    try {
+      items = entries.length ? await droppedFiles(entries) : files.map((file) => ({ file }))
+    } catch {
+      items = files.map((file) => ({ file }))
+    }
+    addFiles(items)
+  }
 
   async function start() {
-    const payload = teamPayload(task, labels.map((_, i) => picks[i] ?? ''), choices ?? [], placeOf(place, wasConnected()), deep ? shape : undefined, subagents)
-    if (!payload) return
+    const mine = withFiles ? picked : []
+    const request = (files: string[]) =>
+      teamPayload(task, labels.map((_, i) => picks[i] ?? ''), choices ?? [], placeOf(place, wasConnected()), deep ? shape : undefined, subagents, files)
+    const planned = request(mine.filter((p) => p.state !== 'failed').map((p) => p.path))
+    if (!planned) return
+    setMade(null)
+    if (planned.files && tooLong(planned)) {
+      // Said before anything is sent: the server would refuse the request for its length.
+      setLine(t(NAMES_TOO_LONG))
+      setFailed(true)
+      return
+    }
     setBusy(true)
     setFailed(false)
-    setMade(null)
-    setLine(t('Asking this PC…'))
     try {
+      const sent = await sendPicked(mine, upload, (name) => setLine(t('Uploading {name}…', { name })))
+      if (gone.current.aborted) return
+      if (mine.length) setPicked(sent)
+      const not = notAddedLine(mine, sent)
+      if (not) {
+        setLine(t(not.key, { ...not.vars, ...(not.why ? { why: t(not.why) } : {}) }))
+        setFailed(true)
+        return
+      }
+      const payload = request(sentPaths(sent))
+      if (!payload) return
+      setLine(t('Asking this PC…'))
       const r = await askPc(api, 'start_team', { ...payload }, { onUpdate: (u, ms) => setLine(t(progressLine(u, ms))), signal: gone.current })
       const id = r.status === 'done' ? teamIdOf(r.result) : null
       setLine(t(progressLine(r, 0)))
@@ -159,7 +229,19 @@ export function StartTeam({ onAgents }: { onAgents?: (ready: number, answered: b
   }
 
   return (
-    <section className="o1-box" id="start-team">
+    <section
+      className="o1-box"
+      id="start-team"
+      onDragOver={(e) => {
+        if (!hasFiles(e) || !withFiles || busy) return
+        e.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false)
+      }}
+      onDrop={(e) => void onDrop(e)}
+    >
       <h2 className="o1-box-title">{t('Start a team')}</h2>
       <p className="o1-small">{t(teamIntro(placeOf(place, wasConnected())))}</p>
       {choices === null ? (
@@ -174,6 +256,7 @@ export function StartTeam({ onAgents }: { onAgents?: (ready: number, answered: b
             {t('What should the team do?')}
             <textarea rows={3} value={task} onChange={(e) => setTask(e.target.value)} maxLength={8000} />
           </label>
+          {withFiles && <StartFiles picked={picked} left={left} over={over} disabled={busy} onAdd={addFiles} onRemove={removeOne} />}
           {!deep && (
             <label>
               {t('Workers')}

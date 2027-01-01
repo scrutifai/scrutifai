@@ -583,13 +583,16 @@ DELIVER_TOOL = {
 }
 START_TEAM_TOOL = {
     "name": "start_team",
-    "description": "Start a team: you are its Lead, on a new ScrutifAI computer of your own (lead_run_id). Returns "
+    "description": "Start a team: you are its Lead, on a new ScrutifAI computer of your own (lead_run_id). "
+    f"Files go to {HOME}/files on that computer: call upload_link first, then pass the same paths in files. Returns "
     "team_id, lead_run_id and watch_url (the team page: share it with the user). Then propose workers with "
     "propose_workers.",
     "inputSchema": _schema(
         {
             "name": {"type": "string", "description": "A short name shown in the app"},
             "task": {"type": "string", "description": "The owner's task, shown first in the team chat"},
+            # As start_computer takes them: the same limit, and the same check that each is the owner's file.
+            "files": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_FILES, "description": "Paths in your Files"},
             "agent": {"type": "string", "description": AGENT_TEXT},
             "layout": {
                 "type": "object", "description": "The team shape the owner asked for, if they did: sub_leads (0-3), "
@@ -1037,6 +1040,7 @@ async def t_start_team(db, hub, user: User, args: dict) -> dict:
         raise ToolError("task must be text")
     if task is not None and len(task) > 8000:
         raise ToolError("task is at most 8000 characters")
+    files = _paths(args.get("files"), "files")  # the Lead's computer starts with them, as with start_computer
     try:
         layout = team_api.clean_layout(args.get("layout"))
         repos = github.team_repos(args.get("repos"))
@@ -1046,7 +1050,8 @@ async def t_start_team(db, hub, user: User, args: dict) -> dict:
     if layout is not None and (why := team_api.too_big(team_api.layout_size(layout), most, limit="")):
         raise ToolError(why)
     body = CreateRun(
-        task_text=team_api.TEAM_TASK, config={"harness": EXTERNAL, "hardware": "cpu"}, title=f"{name}: {team_api.LEAD}"[:80]
+        task_text=team_api.TEAM_TASK, config={"harness": EXTERNAL, "hardware": "cpu"}, title=f"{name}: {team_api.LEAD}"[:80],
+        files=files,
     )
     rid, status, team_id = await _start_lead(db, hub, user, body, name=name, task=task, team=True, layout=layout,
                                              agent=agent_tool(args.get("agent"), _token_name.get()), repos=repos)
@@ -1062,6 +1067,7 @@ async def t_start_team(db, hub, user: User, args: dict) -> dict:
             "propose workers with propose_workers (run_id: lead_run_id) and share watch_url with the user." + shape
             + (" " + github.rules_text(repos, team_api.LEAD, "lead").strip() if repos else ""),
             **({"repos": github.described(repos)} if repos else {}),
+            **({"files_dir": f"{HOME}/files"} if files else {}),
         }
     )
 

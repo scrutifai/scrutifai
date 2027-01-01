@@ -307,6 +307,56 @@ test('start_team: the form\'s Subagents switch goes to the new team, and only as
   });
 });
 
+test('start_team: files added before the start go to the new team, and the Lead\'s first prompt names them', async () => {
+  const w = await running({ env: { SCRUTIFAI_FAKE_HARNESS: 'claude' } });
+  await closing(w, async () => {
+    const lead = { label: 'Lead', tool: 'claude', model: 'claude-haiku-5-5' };
+    const creates = () => w.api.requests.filter((r) => r.method === 'POST' && r.path === '/teams');
+    const files = ['teams/ab12cd34/brief.pdf', 'teams/ab12cd34/data/sales 2026 (final).csv', 'teams/ab12cd34/تقرير.docx'];
+    const done = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'Read the brief', members: [lead, { label: 'W1', tool: 'claude', model: '' }], files }));
+    assert.equal(done.ok, true, done.message);
+    assert.deepEqual(creates().at(-1)!.body.files, files);
+    const team = [...w.api.state.teams.values()].at(-1)!;
+    const priv = join(w.ctx.home, '.scrutifai', 'teams', team.id);
+    await waitFor(() => agentPosts(w.api, 'W1').length > 0);
+    // The server's own sentence, after the owner's brief at the end of the Lead's prompt. The worker has no files.
+    const note = `The owner added these files: ${files.join(', ')}. They are in /home/agent/files.`;
+    assert.ok(readFileSync(join(priv, 'prompt-lead.md'), 'utf8').trimEnd().endsWith(`Read the brief\n\n${note}`));
+    assert.ok(!readFileSync(join(priv, 'prompt-w1.md'), 'utf8').includes('The owner added these files'));
+
+    // no files: the request and the prompt are what they always were
+    const plainDone = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'No files here', members: [lead] }));
+    assert.equal(plainDone.ok, true, plainDone.message);
+    assert.equal('files' in creates().at(-1)!.body, false);
+    const second = [...w.api.state.teams.values()].at(-1)!;
+    await waitFor(() => agentPosts(w.api, 'Lead').length > 1);
+    assert.ok(readFileSync(join(w.ctx.home, '.scrutifai', 'teams', second.id, 'prompt-lead.md'), 'utf8').trimEnd().endsWith('No files here'));
+    assert.equal((await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'Empty list', members: [lead], files: [] }))).ok, true);
+    assert.equal('files' in creates().at(-1)!.body, false);
+
+    // what is not a list of plain paths in Files never reaches the server
+    const before = creates().length;
+    const many = Array.from({ length: 51 }, (_, i) => `teams/ab12cd34/f${i}.txt`);
+    for (const bad of ['a.txt', [1], ['../secret.txt'], ['/etc/passwd'], ['a\\b.txt'], ['a\nb.txt'], [''], ['a//b.txt'], ['x'.repeat(1001)], { 0: 'a.txt' }]) {
+      const no = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'T', members: [lead], files: bad }));
+      assert.equal(no.ok, false, JSON.stringify(bad).slice(0, 60));
+      assert.match(no.message, /Those files cannot be used/);
+    }
+    const tooMany = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'T', members: [lead], files: many }));
+    assert.equal(tooMany.ok, false);
+    assert.match(tooMany.message, /A team starts with at most 50 files/);
+    // files go to this PC's server only: a team on ScrutifAI's servers is not started with them
+    const cloud = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'T', members: [lead], place: 'cloud', files: ['a.txt'] }));
+    assert.equal(cloud.ok, false);
+    assert.match(cloud.message, /only for a team on this PC/);
+    assert.equal(creates().length, before);
+    // exactly 50 start
+    const most = await doneOf(w.api, askHelper(w.api, 'start_team', { task: 'Fifty', members: [lead], files: many.slice(0, 50) }));
+    assert.equal(most.ok, true, most.message);
+    assert.equal(creates().at(-1)!.body.files.length, 50);
+  });
+});
+
 test('start_team: the experimental bigger team sends its shape, and the Lead builds it by itself', async () => {
   const w = await running({ env: { SCRUTIFAI_FAKE_HARNESS: 'claude' } });
   await closing(w, async () => {

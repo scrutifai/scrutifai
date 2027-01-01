@@ -29,6 +29,7 @@ import collections
 import contextlib
 import functools
 import logging
+import math
 import os
 import re
 import shutil
@@ -57,6 +58,7 @@ from core.hostproto import (
     RunStatus,
     SaveFile,
     SaveFiles,
+    SaveKept,
     SendMessage,
     StartRun,
     StopRun,
@@ -64,6 +66,7 @@ from core.hostproto import (
     parse,
 )
 from core.registry import get
+from core.settings import settings
 from host_agent.cpu_watch import SAMPLE_SECONDS, WINDOW_SECONDS, CpuWatch
 from host_agent.docker_runner import DockerRunner, container_name, run_noexec, unframe
 from host_agent.snapshots import SnapshotUploader
@@ -76,6 +79,7 @@ from host_agent.supervisor import (
     LOGIN_USER,
     RunSupervisor,
     safe_output_path,
+    save_kept_files,
 )
 
 log = logging.getLogger("host_agent")
@@ -200,6 +204,7 @@ class HostAgent:
         self._unsent_final: set[str] = set()  # runs whose final RunStatus is in the outbox, not yet sent
         self._tasks: set[asyncio.Task] = set()
         self._cpu_watches: dict[str, CpuWatch] = {}
+        self._kept_saving: set[str] = set()  # runs whose kept files are being saved now (SaveKept)
 
     # -- connection --------------------------------------------------------------------------------
 
@@ -378,6 +383,11 @@ class HostAgent:
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
             return None
+        if isinstance(msg, SaveKept):
+            task = asyncio.create_task(self._save_kept(msg))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+            return None
         try:
             error = await self._dispatch(msg)
         except Exception as e:  # noqa: BLE001
@@ -534,6 +544,42 @@ class HostAgent:
             log.warning("kept files (%s): %s: %s", msg.action, type(e).__name__, e)
             reply = Reply(req_id=msg.req_id, ok=False, error=str(e) or type(e).__name__)
         self.outbox.put(reply)
+
+    async def _save_kept(self, msg: SaveKept) -> None:
+        """Save the files of a kept run whose computer has gone without a clean stop (core.hostproto.SaveKept). Puts
+        the Reply in the outbox once the copy can begin ("not kept" when this host keeps no home for the run, refused
+        while the run is still on this host), then sends `kept_saved` when it is done. A second ask while one copy
+        runs is answered ok and starts nothing. Never raises (except cancellation)."""
+        run = self.runs.get(msg.run_id)
+        if run is not None and not run.sup.reported:
+            self.outbox.put(Reply(req_id=msg.req_id, ok=False, error="this computer is still on its host"))
+            return
+        if msg.run_id in self._kept_saving:
+            self.outbox.put(Reply(req_id=msg.req_id, ok=True))
+            return
+        self._kept_saving.add(msg.run_id)
+        try:
+            if not await asyncio.to_thread(self.runner.has_kept_home, msg.run_id):
+                self.outbox.put(Reply(req_id=msg.req_id, ok=False, error="not kept"))
+                return
+            self.outbox.put(Reply(req_id=msg.req_id, ok=True))
+            caps = [c for c in (settings.max_output_bytes or None, msg.output_limit_bytes) if c is not None]
+            try:
+                payload = await asyncio.to_thread(
+                    save_kept_files, self.runner, self.uploader, msg.run_id,
+                    msg.team_id if msg.team_lead else None, min(caps) if caps else math.inf,
+                )
+                if not payload["files"] and payload["skipped"]:  # nothing got through: not "saved"
+                    payload = {"error": "no file could be saved", "skipped": payload["skipped"]}
+            except Exception as e:  # noqa: BLE001  (the server then offers what else it has)
+                log.warning("run %s: saving its kept files failed: %s: %s", msg.run_id, type(e).__name__, e)
+                payload = {"error": f"{type(e).__name__}: {e}"[:300]}
+            await self.send(RunEventMsg(run_id=msg.run_id, kind="kept_saved", payload=payload))
+        except Exception as e:  # noqa: BLE001
+            log.warning("run %s: kept files: %s: %s", msg.run_id, type(e).__name__, e)
+            self.outbox.put(Reply(req_id=msg.req_id, ok=False, error=str(e) or type(e).__name__))
+        finally:
+            self._kept_saving.discard(msg.run_id)
 
     async def _login_window(self, msg: LoginWindow) -> None:
         """Do one LoginWindow and put its Reply in the outbox. Never raises (except cancellation)."""

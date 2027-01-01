@@ -17,6 +17,7 @@ import { defaultCtx, type Ctx } from './env.ts';
 import './helper_apps.ts';
 import './helper_cloud.ts';
 import './helper_connect.ts';
+import './helper_folder.ts';
 import './helper_graphics.ts';
 import { GRAPHICS_MODES, isGraphicsMode } from './graphics.ts';
 import { detectHarnesses } from './harnesses/index.ts';

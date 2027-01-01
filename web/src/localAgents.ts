@@ -212,12 +212,16 @@ export interface TeamPayload {
   members: { label: string; tool: string; model: string }[]
   layout?: BigTeam
   subagents?: true
+  files?: string[]
 }
 
 /** The `start_team` request: one pick (a choice's value) per member, Lead first. Null when there is no task or no
  *  agent to pick. `layout` is the experimental bigger team: it goes with a team on this PC only. `subagents` is the
- *  form's Subagents switch: sent only when it is on. */
-export function teamPayload(task: string, picks: string[], choices: AgentChoice[], place: Place, layout?: BigTeam, subagents?: boolean): TeamPayload | null {
+ *  form's Subagents switch: sent only when it is on. `files` are the paths, in the owner's Files on this PC, of the
+ *  files added before the start (startFiles.ts): they go with a team on this PC only. */
+export function teamPayload(
+  task: string, picks: string[], choices: AgentChoice[], place: Place, layout?: BigTeam, subagents?: boolean, files?: string[],
+): TeamPayload | null {
   const text = task.trim()
   if (!text || !choices.length || !picks.length) return null
   const labels = memberLabels(picks.length - 1)
@@ -230,6 +234,7 @@ export function teamPayload(task: string, picks: string[], choices: AgentChoice[
     }),
     ...(layout && place === 'local' ? { layout } : {}),
     ...(subagents ? { subagents: true as const } : {}),
+    ...(files?.length && place === 'local' ? { files } : {}),
   }
 }
 

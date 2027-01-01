@@ -11,7 +11,7 @@ from sqlalchemy import select
 from api.routes import mcp as mcp_mod
 from core.hostproto import StartRun
 from core.settings import settings
-from db.models import Run, Team, TeamMessage, TeamProposal
+from db.models import Run, Team, TeamMessage, TeamProposal, UserFile
 from tests.api.test_mcp import _settings, _token, hub, rpc, text_of  # noqa: F401  (fixtures)
 from tests.api.test_teams_v2 import H, OPUS, SONNET, _big_host, _lead_head, _new, _running, mcall
 
@@ -292,6 +292,90 @@ async def test_a_member_cannot_start_a_team(client, db, hub):
     head, _ = await _lead_head(db, team)
     res = await mcall(client, head, "start_team", {})
     assert res["isError"]
+
+
+# -- start_team with files (owner 2026-12-31: files before the start) ----------------------------------
+
+
+async def _files(db, user_id, *paths):
+    for p in paths:
+        db.add(UserFile(user_id=user_id, path=p, object_key=f"users/{user_id}/blobs/{uuid.uuid4().hex}", size_bytes=3))
+    await db.commit()
+
+
+async def _tools(client, auth) -> dict:
+    listed = (await client.post("/mcp", json=rpc("tools/list"), headers=auth)).json()["result"]["tools"]
+    return {t["name"]: t for t in listed}
+
+
+async def test_start_team_puts_the_given_files_on_the_leads_computer(client, db, hub):
+    """`files` as start_computer takes them: paths in the caller's Files (upload_link first). They go with the Lead's
+    StartRun, so the host has them in /home/agent/files before anything runs there."""
+    await _big_host(db)
+    user, auth = await _token(db, "a@example.com")
+    await _files(db, user.id, "inbox/brief.pdf", "inbox/data/sales.csv")
+    res = await mcall(client, auth, "start_team", {
+        "name": "Grants", "task": "Find grants", "files": ["inbox/brief.pdf", "inbox/data/sales.csv", "inbox/brief.pdf"]})
+    assert not res.get("isError"), res
+    out = json.loads(text_of(res))
+    [start] = hub.sent(StartRun)
+    assert (start.run_id, start.files) == (out["lead_run_id"], ["inbox/brief.pdf", "inbox/data/sales.csv"])  # once each
+    lead = await db.get(Run, uuid.UUID(out["lead_run_id"]), populate_existing=True)
+    assert lead.input_files == ["inbox/brief.pdf", "inbox/data/sales.csv"] and lead.team_role == "lead"
+    assert out["files_dir"] == "/home/agent/files"
+
+
+async def test_the_start_team_tool_takes_files_as_start_computer_does(client, db, hub):
+    """One limit and one description for both tools, and start_team's text names the steps: upload_link, then files."""
+    _, auth = await _token(db, "a@example.com")
+    tools = await _tools(client, auth)
+    team_files = tools["start_team"]["inputSchema"]["properties"]["files"]
+    assert team_files == tools["start_computer"]["inputSchema"]["properties"]["files"]
+    assert team_files["maxItems"] == mcp_mod.MAX_FILES == 20
+    said = tools["start_team"]["description"]
+    assert "Files go to /home/agent/files" in said and "upload_link first, then pass the same paths in files" in said
+    assert "Files go to /home/agent/files" in tools["start_computer"]["description"]
+    assert "files" not in tools["start_team"]["inputSchema"].get("required", [])
+
+
+async def test_start_team_refuses_a_file_that_is_not_the_callers_in_start_computers_words(client, db, hub):
+    await _big_host(db)
+    user, auth = await _token(db, "a@example.com")
+    other, _ = await _token(db, "b@example.com")
+    await _files(db, user.id, "inbox/mine.txt")
+    await _files(db, other.id, "inbox/theirs.txt")
+    many = [f"inbox/{i}.txt" for i in range(mcp_mod.MAX_FILES + 1)]
+    for files in (["missing.txt"], ["inbox/mine.txt", "inbox/theirs.txt"], ["../x"], many, "inbox/mine.txt"):
+        team = await mcall(client, auth, "start_team", {"name": "Grants", "files": files})
+        alone = await mcall(client, auth, "start_computer", {"files": files})
+        assert team["isError"] and alone["isError"], files
+        assert text_of(team) == text_of(alone), files  # the same words for both tools
+    assert "missing.txt" in text_of(await mcall(client, auth, "start_team", {"files": ["missing.txt"]}))
+    said = text_of(await mcall(client, auth, "start_team", {"files": ["inbox/mine.txt", "inbox/theirs.txt"]}))
+    assert "inbox/theirs.txt" in said and "inbox/mine.txt" not in said
+    # nothing was made or started for any of them
+    assert (await db.execute(select(Team))).scalars().all() == [] and (await db.execute(select(Run))).scalars().all() == []
+    assert hub.sent(StartRun) == []
+    # as many as start_computer takes do start
+    await _files(db, user.id, *many[:-1])
+    res = await mcall(client, auth, "start_team", {"name": "Grants", "files": many[:-1]})
+    assert not res.get("isError"), res
+    assert hub.sent(StartRun)[0].files == many[:-1]
+
+
+async def test_start_team_with_no_files_is_as_it_was(client, db, hub):
+    await _big_host(db)
+    _, auth = await _token(db, "a@example.com")
+    for args in ({"name": "Grants"}, {"name": "Grants", "files": []}, {"name": "Grants", "files": None}):
+        res = await mcall(client, auth, "start_team", args)
+        assert not res.get("isError"), res
+        out = json.loads(text_of(res))
+        assert set(out) == {"team_id", "lead_run_id", "watch_url", "status", "note"}  # no files_dir, nothing new
+        assert "file" not in out["note"].lower()
+        lead = await db.get(Run, uuid.UUID(out["lead_run_id"]), populate_existing=True)
+        assert lead.input_files == []
+        await db.commit()
+    assert [m.files for m in hub.sent(StartRun)] == [[], [], []]
 
 
 # -- start_computer is a team of one (PD1) ----------------------------------------------------------

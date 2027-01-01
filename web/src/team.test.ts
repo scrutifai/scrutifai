@@ -5,6 +5,7 @@ import {
   TEAM_STRINGS, agentProblem, arrow, busyLabels, canMessage, chooseTab, clampChatWidth, downloadPath, dragWidth, filesTree,
   firstLine, formatSize, isSystem, keyWidth, layout, memberState, modelName, newestFirst, proposalButton, proposalRows, screenClass,
   forOwner, shouldStick, sharedLabel, showBig, storedChatWidth, tabs, thread, timeline, totalUnread, unread, type TeamMember, type TeamMessage,
+  ALL_SAVED, LOST_FROM_COPY, LOST_NOT_SAVED, anySaved, lostLabels, stoppedLines,
   feedPollMs, savingLabels, sameJson, hiddenFile, outputTree, shownRows, ROWS_STEP, zipScope, type TeamFeed, offlineLine,
 } from './team.ts'
 
@@ -461,4 +462,58 @@ test('in a narrow window the team page keeps its pages, in a menu', () => {
   // hidden by itself, and shown exactly where the row is hidden
   assert.match(css, /\n\.team-nav-menu \{ display: none;/)
   assert.match(css, /@media \(max-width: 1720px\) \{\n  \.team-nav \{ display: none; \}\n  \.team-nav-menu \{ display: block; \}\n\}/)
+})
+
+// A computer that stopped suddenly (the PC or Docker was closed) saved nothing when it went. Seen on a Linux PC: the
+// page said "Its files are saved below and in Files", every result said "Not saved" and the zip answered a raw line.
+const lostMember = (label: string, state: string | null, ts: string | null = null, count = 0): TeamMember => ({
+  ...member(label, 'quiet', 'failed'), files: { count, bytes: count * 10 }, lost: state === null ? null : { state, ts },
+})
+
+test('a stopped team says its files are saved only when they are', () => {
+  const when = (iso: string) => `<${iso}>`
+  assert.deepEqual(stoppedLines([member('Lead', 'quiet', 'done'), lostMember('W1', null)], when), [{ key: ALL_SAVED }])
+  // saved from its kept folder: saved like any other
+  assert.deepEqual(stoppedLines([lostMember('Lead', 'kept', null, 3)], when), [{ key: ALL_SAVED }])
+  assert.deepEqual(stoppedLines([lostMember('Lead', 'none'), lostMember('W1', 'none'), lostMember('W2', 'kept')], when), [
+    { key: LOST_NOT_SAVED, vars: { names: 'Lead, W1' } },
+  ])
+  // the copy: which one and from when (the oldest, when several computers have one)
+  const lines = stoppedLines(
+    [lostMember('Lead', 'copy', '2026-12-31T10:05:00+00:00', 2), lostMember('W1', 'copy', '2026-12-31T09:40:00+00:00', 1), lostMember('W2', 'none')],
+    when,
+  )
+  assert.deepEqual(lines, [
+    { key: LOST_NOT_SAVED, vars: { names: 'W2' } },
+    { key: LOST_FROM_COPY, vars: { names: 'Lead, W1', time: '<2026-12-31T09:40:00+00:00>' } },
+  ])
+  assert.equal(stoppedLines([lostMember('Lead', 'copy', null, 2)], when)[0].vars?.time, '?')
+  for (const line of lines) assert.doesNotMatch(line.key, /are saved below/)
+  assert.match(LOST_FROM_COPY, /Save files now/)
+})
+
+test('the computers whose own last files are not what is saved, and whether there is anything to download', () => {
+  const members = [lostMember('Lead', 'copy', null, 2), lostMember('W1', 'none'), lostMember('W2', 'kept', null, 1), lostMember('W3', 'saving')]
+  assert.deepEqual(lostLabels(members), ['Lead', 'W1'])
+  assert.deepEqual(lostLabels([member('Lead')]), [])
+  assert.equal(anySaved(members), true)
+  assert.equal(anySaved([lostMember('Lead', 'none'), member('W1')]), false)
+})
+
+test('the page uses these lines, shows Download everything only with something saved, and has the words in every language', () => {
+  const page = readFileSync(new URL('./pages/TeamView.tsx', import.meta.url), 'utf-8')
+  assert.match(page, /stoppedLines\(members\)\.map/)
+  assert.doesNotMatch(page, /t\('Every computer has stopped\. Its files are saved below and in Files\.'\)/)
+  // Open folder (on the person's own PC) is around the same button, under the same rule
+  assert.match(page, /saving\.length === 0 && anySaved\(members\) && \(\s*<FolderButton [^>]*scope="all"[^>]*>\s*<DownloadButton/)
+  assert.match(page, /m\.lost\?\.state === 'none' \? \(\s*<span className="team-file-note is-bad">\{t\('Not saved'\)\}/)
+  assert.match(page, /<StartAgain [^>]*lost=\{lostLabels\(members\)\.length > 0\}/)
+  for (const key of [ALL_SAVED, LOST_NOT_SAVED, LOST_FROM_COPY]) {
+    assert.ok((TEAM_STRINGS as readonly string[]).includes(key), key)
+    for (const lang of ['ar-PS', 'ar-SD', 'so', 'tr', 'ur']) {
+      const dict = JSON.parse(readFileSync(new URL(`./locales/${lang}.json`, import.meta.url), 'utf-8')) as Record<string, string>
+      assert.ok(dict[key]?.trim(), `${lang}: ${key}`)
+      for (const v of key.match(/\{\w+\}/g) ?? []) assert.ok(dict[key].includes(v), `${lang}: ${key} keeps ${v}`)
+    }
+  }
 })

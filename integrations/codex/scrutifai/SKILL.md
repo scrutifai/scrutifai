@@ -51,7 +51,7 @@ MCP tools. The user watches every computer live in the browser and can chat with
 
 ## Teams
 
-A team is a Lead and its workers, each on its own ScrutifAI computer with its own agent. The Lead has up to 3 workers of its own. The user watches all of
+A team is a Lead and its workers, each on its own ScrutifAI computer with its own agent. The Lead has up to 3 workers of its own, and up to 6 when the owner adds computers. The user watches all of
 them on one page (the watch link), chats with each agent there and gets the shared files. The rules for computers above hold for every computer.
 
 Bigger teams: the Lead can also propose up to 3 sub-Leads (an entry with `role: "lead"` in `propose_workers`). Each

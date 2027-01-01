@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import AddComputers from '../components/team/AddComputers'
 import { AwayButton } from '../components/team/Away'
-import AllFiles, { DownloadButton, Spinner } from '../components/team/AllFiles'
+import AllFiles, { DownloadButton, FolderButton, Spinner } from '../components/team/AllFiles'
 import ChatPanel from '../components/team/ChatPanel'
 import FilesPanel from '../components/team/FilesPanel'
 import MessageFlight from '../components/team/MessageFlight'
@@ -44,6 +44,9 @@ import {
   offlineLine,
   sameJson,
   savingLabels,
+  stoppedLines,
+  anySaved,
+  lostLabels,
   sharedLabel,
   showBig,
   storedChatWidth,
@@ -89,6 +92,8 @@ function SavedChip({ m }: { m: TeamMember }) {
         <span>
           <Spinner /> {t('Saving…')}
         </span>
+      ) : m.lost?.state === 'none' ? (
+        <span className="team-file-note is-bad">{t('Not saved')}</span>
       ) : (
         <span>{t('{n} files · {size}', { n: m.files?.count ?? 0, size: formatSize(m.files?.bytes ?? 0) })}</span>
       )}
@@ -333,18 +338,28 @@ export default function TeamView({ id }: { id: string }) {
                     <Spinner /> {t("Saving each computer's files…")}
                   </p>
                 ) : (
-                  <p className="team-empty">{t('Every computer has stopped. Its files are saved below and in Files.')}</p>
+                  stoppedLines(members).map((line) => (
+                    <p key={line.key} className="team-empty">
+                      {t(line.key, line.vars)}
+                    </p>
+                  ))
                 )}
               </div>
-              {saving.length === 0 && <DownloadButton source={source} req={{ kind: 'zip', scope: 'all' }} label={t('Download everything')} text={t('Download everything')} />}
+              {saving.length === 0 && anySaved(members) && (
+                <FolderButton source={source} scope="all" label={t('Open folder')} text>
+                  <DownloadButton source={source} req={{ kind: 'zip', scope: 'all' }} label={t('Download everything')} text={t('Download everything')} />
+                </FolderButton>
+              )}
             </div>
-            {saving.length === 0 && !MOCK && <StartAgain id={id} name={feed.name} onStarted={load} onNote={setAgainNote} />}
+            {saving.length === 0 && !MOCK && (
+              <StartAgain id={id} name={feed.name} onStarted={load} onNote={setAgainNote} lost={lostLabels(members).length > 0} />
+            )}
             <ul className="team-saved-chips">
               {members.map((m) => (
                 <SavedChip key={m.label} m={m} />
               ))}
             </ul>
-            <Results results={results} />
+            <Results results={results} source={source} />
             <Recordings source={source} members={members} />
             {!MOCK && <EarlierRecordings id={id} />}
             <AllFiles source={source} members={members} />

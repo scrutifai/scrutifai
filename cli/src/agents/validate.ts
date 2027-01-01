@@ -37,7 +37,31 @@ export const SAY = {
   members: 'Choose an agent for the Lead first.',
   layout: 'That team shape cannot be used. Choose the numbers in the form again.',
   subagents: 'subagents is true or false',
+  files: 'Those files cannot be used. Remove them in the form, then add them again.',
+  filesMany: 'A team starts with at most 50 files. Add the rest in the chat after it starts.',
+  filesPlace: 'Files can be added before the start only for a team on this PC.',
 };
+
+/** As many files as a computer starts with (api/routes/runs.py MAX_RUN_FILES). */
+export const START_FILES_MAX = 50;
+// What no part of a path in the owner's Files may hold (core/storage/base.py). The server checks each path again.
+const FILE_PART_BAD = /[<>:"|?*\\\u0000-\u001f]/;
+
+/** A path in the owner's Files: parts joined by `/`, none empty, `.` or `..`. It only travels to the server in a
+ *  JSON body. */
+export function isFilePath(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && v.length <= 1000
+    && v.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && !FILE_PART_BAD.test(part));
+}
+
+/** The files a team starts with (the form's Files for the team): paths in the owner's Files, already sent there by
+ *  the page. None when the request has none. Throws what the page should say. */
+export function filesOf(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || !raw.every(isFilePath)) throw new Error(SAY.files);
+  if (raw.length > START_FILES_MAX) throw new Error(SAY.filesMany);
+  return raw;
+}
 
 /** The keys of a team's shape (api/teams.py LAYOUT_KEYS and DEEP_KEYS), each a whole number from 0 to 3. */
 export const LAYOUT_KEYS = ['sub_leads', 'workers_each', 'lead_workers', 'group_leads', 'group_workers'] as const;
@@ -128,6 +152,7 @@ export function checkPayload(payload: Record<string, unknown>): void {
   if (has(payload, 'task') && typeof payload.task !== 'string') throw new Error(SAY.task);
   layoutOf(payload.layout);
   if (has(payload, 'subagents') && typeof payload.subagents !== 'boolean') throw new Error(SAY.subagents);
+  filesOf(payload.files);
   if (has(payload, 'members')) {
     if (!Array.isArray(payload.members)) throw new Error(SAY.members);
     for (const m of payload.members) {

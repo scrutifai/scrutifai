@@ -71,7 +71,7 @@ A team is a Lead computer and workers. Open the team page (`url`) to watch every
 
 | Method and path | What it does |
 |---|---|
-| `POST /v1/teams` | Start one: `{"name", "workers"}` (and the fields the team page adds). 201 with `id`, `url`, `members`. |
+| `POST /v1/teams` | Start one: `{"name", "workers"}` (and the fields the team page adds). `"files"`: up to 50 paths in your Files, put on the Lead's computer before it starts. 201 with `id`, `url`, `members`. |
 | `GET /v1/teams` | Your teams, newest first: `{"teams": [{"id", "name", "created_at", "stopped_at", "watch_url", "members", "live"}]}`. |
 | `GET /v1/teams/{id}` | The team page's feed: members, pins, messages. |
 | `POST /v1/teams/{id}/messages` | `{"text"}`: you write in #team. Every member's agent gets it as your instruction. |

@@ -250,6 +250,22 @@ class KeptFiles(BaseModel):
     team_id: str | None = None
 
 
+class SaveKept(BaseModel):
+    """Team saving (api/team_continue.py `save_kept`): save the files of a kept run that ended without a clean stop
+    (the PC or Docker was closed), from its kept home volume: its /home/agent/output and, for the team's Lead
+    (`team_lead`), the team's shared volume under team/, as `output` files, as the stop would have saved them. The run
+    must not be running on this host. The host replies once the copy is queued ("not kept" when it keeps no home for
+    the run) and sends a `kept_saved` run event when it is done: {"files", "bytes", "skipped", "renamed"} or
+    {"error"}. A host from before this message answers "bad message"."""
+
+    type: Literal["save_kept"] = "save_kept"
+    req_id: str
+    run_id: str
+    team_id: str
+    team_lead: bool = False
+    output_limit_bytes: int | None = None
+
+
 class OpenTunnel(BaseModel):
     type: Literal["open_tunnel"] = "open_tunnel"
     req_id: str
@@ -280,6 +296,7 @@ Message = Annotated[
     | SaveFiles
     | SaveFile
     | KeptFiles
+    | SaveKept
     | OpenTunnel,
     Field(discriminator="type"),
 ]

@@ -64,7 +64,8 @@ from core.hostproto import RunExec, SaveFile, SaveFiles
 from core.sessions.lifecycle import LIVE, Status
 from core.settings import settings
 from core.slots.harness.external import NAME as EXTERNAL
-from core.storage import get_storage, live_copy_prefix
+from core.storage import get_storage, live_copy_key, live_copy_prefix, output_key
+from core.storage.base import clean_rel_path, rel_path_ok
 from db.models import Host, Run, RunEvent, RunFile, Team, TeamMessage, TeamPin, TeamProposal, TeamReceipt, User
 
 log = logging.getLogger("api.teams")
@@ -113,6 +114,14 @@ EXEC_S = 30
 COPY = "live_copy"  # the RunFile kind of a Save now copy
 COPY_EVENTS = ("files_saving", "files_saved")
 COPY_STALE_S = 30 * 60  # a copy with no `files_saved` after this long counts as failed, so Save now works again
+# A computer that ended without a clean stop (its host restarted, the PC or Docker was closed): its stop saved nothing.
+LOST_REASONS = ("host_lost", "computer_lost")
+# What then became of its files, as run events after its end (`lost_states`): the host saves them from its kept
+# folder (`kept_saving`, then the host's `kept_saved`), or its last Save files now copy stands for them (`copy_used`).
+LOST_EVENTS = ("kept_saving", "kept_saved", "copy_used")
+# The events that say which files were saved under a cleaned name, {"renamed": {own path: saved path}}, by the kind
+# of saved file (`saved_names`).
+RENAME_EVENTS = {"output": ("files_renamed", "kept_saved", "copy_used"), COPY: ("files_saved",)}
 EXEC_RETRIES = 3
 # Waiting for a one-file copy (download_file): COPY_WAIT_S plus a second per COPY_WAIT_RATE bytes, at most COPY_STALE_S.
 COPY_WAIT_S = 60
@@ -833,11 +842,40 @@ async def _stop_runs(db: AsyncSession, hub, user_id: uuid.UUID, run_ids: list[uu
             log.warning("team: could not stop run %s: %s", rid, e.detail)
 
 
+FILES_DIR = "/home/agent/files"  # where a computer has the owner's files (host_agent/supervisor.py)
+FILES_NAMED = 20  # a note names this many files and counts the rest
+
+
+def start_files(raw) -> list[str]:
+    """The files a new team starts with (`POST /teams` "files"): paths in the owner's Files, once each, in the order
+    given. As many as a computer starts with (`MAX_RUN_FILES`): no limit of its own. 422 in plain words."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(p, str) and rel_path_ok(p) for p in raw):
+        raise HTTPException(422, "files must be a list of paths in your Files")
+    paths = list(dict.fromkeys(raw))
+    if len(paths) > runs_api.MAX_RUN_FILES:
+        raise HTTPException(
+            422, f"a team starts with at most {runs_api.MAX_RUN_FILES} files: add the rest after it starts"
+        )
+    return paths
+
+
+def files_note(paths) -> str | None:
+    """What a member's agent is told about the owner's files on its computer: which files and where. None when it
+    has none. The words of a later upload's note (host_agent/supervisor.py `files_note`)."""
+    names = [str(p) for p in paths] if isinstance(paths, list) else []
+    if not names:
+        return None
+    shown = ", ".join(names[:FILES_NAMED]) + (f" and {len(names) - FILES_NAMED} more" if len(names) > FILES_NAMED else "")
+    return f"The owner added these files: {shown}. They are in {FILES_DIR}."
+
+
 async def _start_member(db: AsyncSession, hub, user_id: uuid.UUID, team_name: str, seat: TeamSeat,
-                        run_id: uuid.UUID | None = None) -> dict:
+                        run_id: uuid.UUID | None = None, files: list[str] | None = None) -> dict:
     create = CreateRun(
         task_text=TEAM_TASK, config={"harness": EXTERNAL, "hardware": "gpu" if seat.gpu else "cpu"},
-        title=f"{team_name}: {seat.label}"[:80],
+        title=f"{team_name}: {seat.label}"[:80], files=list(files or []),
     )
     return await runs_api.start_run(
         db, hub, user_id, create, team_seat=seat, run_id=run_id
@@ -869,7 +907,7 @@ async def new_team(db: AsyncSession, user_id: uuid.UUID, *, name: str = "Team", 
 async def create_team(
     db: AsyncSession, hub, user_id: uuid.UUID, *, name: str = "Team", workers: int = 0,
     models: list[dict] | None = None, task: str | None = None, lead_model: str | None = None, gpu: bool = False,
-    layout: dict | None = None, auto_start: bool | None = None, repos=None, subagents: bool = False,
+    layout: dict | None = None, auto_start: bool | None = None, repos=None, subagents: bool = False, files=None,
 ) -> dict:
     """Make a team and start its Lead (and `workers` workers up front, no proposal: tests, `-Workers N`). Returns
     {"id", "name", "url", "watch_url", "members", "repos"}. `repos`: the GitHub repositories each computer of the team
@@ -878,12 +916,16 @@ async def create_team(
     start, 409 if they land on two hosts. `gpu`: W1 of the workers up front asks for a GPU (G6), with the same fallback
     as Start workers. `layout` (L3): the shape the owner asked for, kept on the team for the Lead (it proposes it);
     422 when it is bigger than the owner may have. `auto_start` (default on with a layout): proposals that fit the
-    layout start at once (api/team_autostart.py)."""
+    layout start at once (api/team_autostart.py). `files`: paths in the owner's Files that the Lead's computer starts
+    with (`start_files`): the host puts them in /home/agent/files before the Lead's agent starts, and the Lead is told
+    which files and where (`files_note`: an owner line on its run, which its first tool result brings). 422, and no
+    team, for a path that is not in the owner's Files."""
     _enabled()
     if not 0 <= workers <= GROUP_MAX:
         raise HTTPException(422, f"workers must be 0 to {GROUP_MAX}")
     layout = clean_layout(layout)
     repos = github.team_repos(repos)
+    files = start_files(files)
     user = await db.get(User, user_id)
     most = await owner_seats(db, user, layout)
     if layout is not None and (why := too_big(layout_size(layout), most)):
@@ -895,6 +937,11 @@ async def create_team(
     known = [m.get("id") for m in (DEFAULT_MODELS if models is None else models)]
     if lead_model is not None and lead_model not in known:
         raise HTTPException(422, f"lead_model must be one of the team's models: {', '.join(map(str, known)) or 'none'}")
+    if files:
+        found = await runs_api.own_files(db, user_id, files)
+        if missing := [p for p in files if p not in found]:
+            await db.rollback()
+            raise HTTPException(422, f"not in your files: {', '.join(missing)}")
     team = await new_team(db, user_id, name=name, models=models, task=task, layout=layout, auto_start=auto_start,
                           repos=repos, subagents=subagents)
     tid, tname = team.id, team.name
@@ -908,7 +955,7 @@ async def create_team(
         role = "lead" if label == LEAD else "worker"
         try:
             seat = TeamSeat(tid, label, role, model=lead_model if role == "lead" else None, gpu=label == gpu_label)
-            out = await _start_member(db, hub, user_id, tname, seat)
+            out = await _start_member(db, hub, user_id, tname, seat, files=files if role == "lead" else None)
         except HTTPException as e:
             await db.rollback()
             await _stop_runs(db, hub, user_id, [uuid.UUID(s["run_id"]) for s in started])
@@ -920,6 +967,11 @@ async def create_team(
     if len(hosts) > 1:  # the shared folder is a volume on one host
         await _stop_runs(db, hub, user_id, [uuid.UUID(s["run_id"]) for s in started])
         raise HTTPException(409, "the team's computers landed on different hosts; a team needs one host")
+    if files:
+        # The Lead is told as it is told of a later upload (api/hosts.py `files_in`): an owner line on its run. Its
+        # agent starts once the computer runs, and the host has put the files in before that.
+        lead = await db.get(Run, uuid.UUID(started[0]["run_id"]), with_for_update=True, populate_existing=True)
+        await record_event(db, lead, "user_message", {"text": files_note(files), "system": True})  # commits
     url = watch_url(tid)
     return {"id": str(tid), "name": tname, "url": url, "watch_url": url, "members": started, "repos": repos}
 
@@ -1000,7 +1052,11 @@ async def stop_team(db: AsyncSession, hub, user_id: uuid.UUID, team_id: uuid.UUI
     team.away_at = None
     team.extra_computers = 0
     await db.commit()
-    await drop_copies(db, [r.id for r in runs])  # the stop saves the outputs: the Save now copies are not read again
+    # The stop saves the outputs: the Save now copies are not read again. A computer that had ended without a clean
+    # stop saved nothing, so its copy stays: it may have to stand for its files (`settle_lost`).
+    lost = {r.id for r in lost_members(await members(db, team_id))}
+    await db.commit()
+    await drop_copies(db, [r.id for r in runs if r.id not in lost])
     return {"id": str(team_id), "stopped_at": team.stopped_at.isoformat()}
 
 
@@ -1602,6 +1658,7 @@ async def feed(db: AsyncSession, team: Team) -> dict:
                 c["count"] += 1
                 c["bytes"] += size or 0
     copies = await copy_states(db, runs)
+    lost = await lost_states(db, runs)  # the members that ended without a clean stop, and what became of their files
     # The screen recording a computer uploaded when it stopped: the page offers a player for it (team_results.recording).
     recordings: dict[uuid.UUID, int] = {}
     if runs:
@@ -1711,10 +1768,17 @@ async def feed(db: AsyncSession, team: Team) -> dict:
                 # Its agent's running subagents, [{"n", "text"}]: the green squares on its card.
                 "helpers": agent_helpers.current(r.id) if r.status in live else [],
                 "files": counts.get(r.id, {"count": 0, "bytes": 0}),
-                # Stopped, but this computer is still saving its files: the page says so until they are in.
-                "saving": team.stopped_at is not None and r.status in live,
+                # Stopped, but this computer is still saving its files: the page says so until they are in. So does
+                # a computer that ended without a clean stop while its host saves its files from its kept folder.
+                "saving": team.stopped_at is not None and (r.status in live or lost.get(r.id, {}).get("state") == "saving"),
+                # It ended without a clean stop (the PC or Docker was closed, its host restarted): {"state": "saving"
+                # | "kept" | "copy" | "none", "ts"} says what is saved of it (`lost_states`). None for any other end.
+                "lost": {"state": lost[r.id]["state"], "ts": lost[r.id]["ts"]} if r.id in lost else None,
                 "model": r.team_model, "model_name": model_name(models, r.team_model), "task": r.team_task,
                 "job": r.team_job,  # its job title ("QA tester"), or None
+                # The owner's files on its computer, as its agent is told of them (`files_note`), or None. The launcher
+                # puts it in the agent's first prompt.
+                "files_note": files_note(r.input_files),
                 # A password pause: "pausing", "ready" (the recording has stopped, the owner may type), or None.
                 "password": passwords.get(r.id),
                 # The private login window: {"state": "ready" | "shared", "site"}, or None.
@@ -1861,6 +1925,171 @@ async def copy_states(db: AsyncSession, runs: list[Run]) -> dict[uuid.UUID, dict
         if ts is not None and (now - ts).total_seconds() > COPY_STALE_S:
             out[rid] = {**out[rid], "state": "failed", "error": "the computer never said the copy was done"}
     return out
+
+
+# -- a computer that ended without a clean stop ------------------------------------------------------
+
+
+def lost_members(runs: list[Run]) -> list[Run]:
+    """The members that ended without a clean stop: nothing was saved when they went."""
+    live = {s.value for s in LIVE}
+    return [r for r in runs if r.status not in live and r.end_reason in LOST_REASONS]
+
+
+async def lost_states(db: AsyncSession, runs: list[Run]) -> dict[uuid.UUID, dict]:
+    """What became of the files of each member that ended without a clean stop, from its events since it ended:
+    {"state", "ts", "asked"}. `state`: "saving" (its host is saving them from its kept folder now), "kept" (saved
+    from its kept folder: the files as they were when it went), "copy" (its last Save files now copy stands for
+    them, made at `ts`), or "none" (nothing of it is saved here). `asked`: its host was asked for the kept folder
+    already. A save with no answer for COPY_STALE_S counts as failed."""
+    lost = lost_members(runs)
+    out: dict[uuid.UUID, dict] = {r.id: {"state": "none", "ts": None, "asked": False} for r in lost}
+    if not lost:
+        return out
+    ended = {r.id: r.ended_at for r in lost}
+    now = datetime.now(timezone.utc)
+    for rid, kind, ts, payload in await db.execute(
+        select(RunEvent.run_id, RunEvent.kind, RunEvent.ts, RunEvent.payload)
+        .where(RunEvent.run_id.in_(list(out)), RunEvent.kind.in_(LOST_EVENTS)).order_by(RunEvent.id)
+    ):
+        if ended[rid] is not None and ts is not None and ts < ended[rid] - timedelta(seconds=5):
+            continue  # from an earlier end of this computer, before it was started again
+        p = payload if isinstance(payload, dict) else {}
+        st = out[rid]
+        if kind == "copy_used":
+            st.update(state="copy", ts=p.get("ts"))
+        elif kind == "kept_saving":
+            fresh = ts is None or (now - ts).total_seconds() <= COPY_STALE_S
+            st.update(state="saving" if fresh else "none", ts=_iso(ts), asked=True)
+        elif st["state"] != "copy":  # kept_saved
+            st.update(state="none" if p.get("error") else "kept", ts=_iso(ts), asked=True)
+    return out
+
+
+async def saved_names(db: AsyncSession, run_ids: list[uuid.UUID], kind: str = "output") -> dict[uuid.UUID, dict[str, str]]:
+    """{run: {a file's own path: the path it is saved under}} for the files saved under a cleaned name because
+    storage does not take their own (host_agent/supervisor.py SavedNames), from each run's latest event that names
+    them. `kind`: "output" (the stop, the kept folder, a copy that stands for the outputs) or COPY (Save files now)."""
+    out: dict[uuid.UUID, dict[str, str]] = {}
+    if not run_ids:
+        return out
+    for rid, payload in await db.execute(
+        select(RunEvent.run_id, RunEvent.payload)
+        .where(RunEvent.run_id.in_(run_ids), RunEvent.kind.in_(RENAME_EVENTS[kind])).order_by(RunEvent.id)
+    ):
+        renamed = payload.get("renamed") if isinstance(payload, dict) else None
+        if kind == COPY or isinstance(renamed, dict):  # every Save files now replaces the copy and its names
+            out[rid] = {k: v for k, v in (renamed or {}).items() if isinstance(k, str) and isinstance(v, str)}
+    return out
+
+
+def saved_name(names: dict[str, str] | None, rel: str) -> str | None:
+    """The path the computer file `rel` is saved under: `rel` itself when storage takes the name, else the cleaned
+    name its save gave it (`names`, one run's `saved_names`), else its plain cleaned name. None when the name stays
+    refused (core.storage.base.clean_rel_path)."""
+    if rel_path_ok(rel):
+        return rel
+    return (names or {}).get(rel) or clean_rel_path(rel)
+
+
+async def named_places(db: AsyncSession, places: list, kinds: dict[uuid.UUID, str] | None = None) -> list:
+    """`places` ((run, path among its saved files) or None) with each path as it is saved (`saved_name`). `kinds`:
+    the kind of saved file per run id, "output" where it names none. A place whose name stays refused becomes None."""
+    odd = {p[0].id for p in places if p is not None and not rel_path_ok(p[1])}
+    if not odd:
+        return places
+    kinds = kinds or {}
+    names: dict[uuid.UUID, dict[str, str]] = {}
+    for kind in {kinds.get(rid, "output") for rid in odd}:
+        names.update(await saved_names(db, [rid for rid in odd if kinds.get(rid, "output") == kind], kind))
+    out = []
+    for p in places:
+        if p is None or rel_path_ok(p[1]):
+            out.append(p)
+            continue
+        name = saved_name(names.get(p[0].id), p[1])
+        out.append((p[0], name) if name else None)
+    return out
+
+
+async def use_copy(db: AsyncSession, run: Run) -> bool:
+    """A computer that ended without a clean stop saved nothing then. Its last Save files now copy becomes its saved
+    files: each copied file is stored as an output (in the store, no bytes pass through here), the copy's rows go, and
+    a `copy_used` event says when the copy was made, {"ts", "files", "bytes", "renamed"}. False with no copy, or for
+    a computer that is not over. Commits."""
+    held = await db.scalar(select(func.count()).select_from(RunFile).where(RunFile.run_id == run.id, RunFile.kind == COPY))
+    if not held:  # the usual answer, without a lock on the computer's row: this is asked on every read of the page
+        await db.rollback()
+        return False
+    run = await db.get(Run, run.id, with_for_update=True, populate_existing=True)
+    rows = [] if run is None else (
+        await db.execute(select(RunFile).where(RunFile.run_id == run.id, RunFile.kind == COPY).order_by(RunFile.path))
+    ).scalars().all()
+    if not rows or run.status in {s.value for s in LIVE}:
+        await db.rollback()
+        return False
+    rid = str(run.id)
+    have = {
+        r.path: r for r in (
+            await db.execute(select(RunFile).where(RunFile.run_id == run.id, RunFile.kind == "output"))
+        ).scalars()
+    }
+    renamed = (await saved_names(db, [run.id], COPY)).get(run.id) or {}
+    storage = get_storage()
+    files = size = 0
+    made: datetime | None = None
+    for row in rows:
+        try:
+            n = await storage.copy(live_copy_key(rid, row.path), output_key(rid, row.path))
+        except (FileNotFoundError, ValueError):
+            continue  # a row whose file is gone
+        if row.path in have:
+            have[row.path].size_bytes = n
+        else:
+            db.add(RunFile(run_id=run.id, kind="output", path=row.path, size_bytes=n))
+        files += 1
+        size += n
+        if row.created_at is not None and (made is None or row.created_at > made):
+            made = row.created_at
+    await db.execute(delete(RunFile).where(RunFile.run_id == run.id, RunFile.kind == COPY))
+    payload = {"ts": _iso(made), "files": files, "bytes": size, "renamed": renamed}
+    await record_event(db, run, "copy_used", payload)  # commits
+    try:
+        await storage.delete_prefix(live_copy_prefix(rid))
+    except Exception:  # noqa: BLE001  rows are gone, so nothing reads these files again
+        log.warning("run %s: could not delete its Save now copy", rid)
+    return True
+
+
+async def settle_lost(db: AsyncSession, hub, team: Team, runs: list[Run] | None = None) -> None:
+    """For each member that ended without a clean stop and whose files are not dealt with yet: first its host is asked
+    to save them from its kept folder (team saving, the open edition: api.team_continue.save_kept), once; when there
+    is none, or that failed, its last Save files now copy becomes its saved files (`use_copy`). Called where the team
+    page reads (the team, its results) and on the open edition's sweep, so the page is right without a press. With
+    no `hub` (a caller that cannot reach the hosts) nothing is asked and nothing changes. Never raises: a failure is
+    logged and the next read tries again. Commits or rolls back: read `team` again afterwards."""
+    team_id = team.id
+    try:
+        runs = runs if runs is not None else await members(db, team_id)
+        lost = lost_members(runs)
+        if not lost or hub is None:
+            return
+        states = await lost_states(db, runs)
+        ids = [r.id for r in lost if states[r.id]["state"] == "none"]
+        await db.commit()
+        for rid in ids:
+            run = await db.get(Run, rid, populate_existing=True)
+            if not states[rid]["asked"] and open_edition():
+                from api import team_continue  # imports this module
+
+                team = await db.get(Team, team_id, populate_existing=True)
+                if await team_continue.save_kept(db, hub, team, run) in ("saving", "away"):
+                    continue  # away: its host does not answer now, so the next read asks again
+                run = await db.get(Run, rid, populate_existing=True)
+            await use_copy(db, run)
+    except Exception:  # noqa: BLE001
+        log.exception("team %s: settling the files of its lost computers failed", team_id)
+        await db.rollback()
 
 
 async def drop_copies(db: AsyncSession, run_ids: list[uuid.UUID]) -> None:
@@ -2141,10 +2370,13 @@ async def download_file(request: Request, db: AsyncSession, hub, team: Team, lab
         if place is None:
             await db.rollback()
             raise HTTPException(404, "files sent between agents are not kept after the computer stops")
-        rid, rel = place[0].id, place[1]
-        row = (
-            await db.execute(select(RunFile).where(RunFile.run_id == rid, RunFile.kind == "output", RunFile.path == rel))
-        ).scalar_one_or_none()
+        place = (await named_places(db, [place]))[0]  # a name storage does not take is saved under its cleaned name
+        row = None
+        if place is not None:
+            rid, rel = place[0].id, place[1]
+            row = (
+                await db.execute(select(RunFile).where(RunFile.run_id == rid, RunFile.kind == "output", RunFile.path == rel))
+            ).scalars().first()
         await db.commit()
         if row is None:
             raise HTTPException(404, "file not found")
@@ -2161,10 +2393,11 @@ async def download_file(request: Request, db: AsyncSession, hub, team: Team, lab
     data = await _shell(hub, host_name, rid, _stat_command(norm, tmp))
     code, said = data.get("exit_code"), str(data.get("output", "")).strip()
     if code == 5:
-        if place is None:
+        rel = clean_rel_path(place[1]) if place is not None else None  # the name the host gives its copy
+        if rel is None:
             raise HTTPException(413, NOT_KEPT)
         size, mtime = _big(said)
-        row = await fresh_copy(request, db, hub, place[0], norm, place[1], size, mtime)
+        row = await fresh_copy(request, db, hub, place[0], norm, rel, size, mtime)
         return await runs_api.file_response(request, str(row.run_id), COPY, row)
     if code == 3:
         raise HTTPException(400, f"path must be a file under {', '.join(FILE_ROOTS)}")

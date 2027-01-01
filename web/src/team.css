@@ -256,6 +256,36 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
 .team-node .team-icon-btn { width: 28px; height: 28px; flex: none; }
 .team-file-note { color: var(--tp-faint); font-size: 11px; white-space: nowrap; flex: none; }
 .team-file-note.is-bad { color: var(--tp-red); white-space: normal; }
+/* A download began (AllFiles.tsx DownloadButton): said over the page, at the bottom of the window. It is a child of
+   the page's body, so it takes no room in any row and the team page's own colours are not set for it. */
+.team-download-said {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 70; box-sizing: border-box;
+  width: max-content; max-width: calc(100vw - 32px); padding: 12px 18px; border-radius: 12px;
+  background: #18202c; color: #ffffff; font-size: 15px; line-height: 1.35; text-align: center;
+  box-shadow: 0 8px 28px rgba(5, 8, 12, 0.35); pointer-events: none;
+}
+/* What Open folder says (AllFiles.tsx FolderPress), with its Stop, Copy, Cancel and Close: over the page, at the
+   bottom of the window, above the place of the line of a download that began, so both can be read. The holder is a
+   child of the page's body: its lines take no room in any row, and the team page's own colours are not set for them. */
+.team-folder-said-all {
+  position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); z-index: 70; box-sizing: border-box;
+  width: max-content; max-width: calc(100vw - 32px); display: flex; flex-direction: column-reverse; align-items: center;
+  gap: 8px; pointer-events: none;
+}
+.team-folder-said {
+  box-sizing: border-box; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 8px 14px; padding: 10px 14px 10px 18px; border-radius: 12px; background: #18202c; color: #ffffff;
+  font-size: 15px; line-height: 1.35; text-align: center; box-shadow: 0 8px 28px rgba(5, 8, 12, 0.35); pointer-events: auto;
+}
+.team-folder-said.is-bad { background: #6b1f1f; }
+/* Open folder and, beside it, the zip's own button when the folder could not be opened: one group at the row's end */
+.team-folder-buttons { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.team-folder-said button {
+  flex: none; padding: 5px 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.55); background: transparent;
+  color: #ffffff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.team-folder-said button:hover { background: rgba(255, 255, 255, 0.12); }
+.team-folder-said button:disabled { opacity: 0.5; cursor: default; }
 .team-file-note.is-big { padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.07); cursor: help; }
 .team-sent > li { padding: 8px 0; border-top: 1px solid var(--tp-line); }
 .team-sent > li:first-child { border-top: 0; }
@@ -487,6 +517,7 @@ button.team-node { border: 0; background: transparent; font-weight: 500; }
 .team-again-text p { margin: 0; color: var(--tp-ink); font-size: 14px; line-height: 1.5; }
 .team-again-text p.team-empty { color: var(--tp-muted); font-size: 13px; }
 .team-again-text p.team-again-why { color: var(--tp-amber); }
+.team-again-text p.team-again-lost { font-weight: 600; }
 .team-again-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .team-again-go { padding: 8px 18px; border-radius: 8px; background: var(--tp-blue-bg); border: 1px solid var(--tp-blue-bg); color: #fff; font-weight: 600; }
 .team-again-go:hover:not(:disabled) { background: #3b7bf5; }

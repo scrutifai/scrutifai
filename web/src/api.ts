@@ -262,6 +262,11 @@ export async function upload(path: string, file: File, base = '/files'): Promise
   }
 }
 
+// Takes a file out of the user's Files again (one added before a start, then removed: startFiles.ts).
+export async function removeFile(path: string): Promise<void> {
+  await api('DELETE', `/files/${encPath(path)}`)
+}
+
 export interface UserFileInfo {
   path: string
   size_bytes: number

@@ -119,3 +119,38 @@ export async function checkLink(url: string, get: typeof fetch = (u, init) => fe
   }
   throw new Error(why)
 }
+
+// ---- what a Download button says ----
+
+// A window with no downloads bar gives no sign that a download began: ScrutifAI's own window, which the start command
+// opens, is one. So the page says it itself, and says where the browser puts the file.
+// Run on a Linux PC (Chromium 156 started with --app=, 31 Dec 2026): the file is saved in the Downloads folder every
+// time, and all the browser shows is a strip of its own downloads box, cut off at the left edge of the window.
+export const DOWNLOAD_STARTED = 'Download started. Look in your Downloads folder.'
+// How long the line stays: long enough to read.
+export const STARTED_SHOWN_MS = 8000
+
+export type DownloadState = 'idle' | 'busy' | 'started' | 'failed'
+
+// The server's own reasons a person can meet after a press, in the page's words.
+export const PLAIN_REASONS: Record<string, string> = {
+  'no saved files here': 'There are no saved files to download here.',
+  'file not found': 'This file is not saved.',
+}
+
+// What a Download button says: nothing, that the download began, or why it failed. `translate`: the text is a key for
+// t(); the server's own reason is shown as it is. `thisPc`: ScrutifAI runs on the person's own PC (connect.ts
+// openOnThisPc). Only there does a download that began say so: on our servers nothing changes.
+// `place`: a failure is 'beside' its button, in the row, as it always was. A download that began is 'over' the page,
+// at the bottom of the window. Beside the button it pushed "Download everything" to another row and made a narrow
+// row of the Files panel taller, so the buttons moved under the pointer, and went back eight seconds later.
+export function downloadNote(
+  state: DownloadState, why: string, thisPc: boolean,
+): { text: string; translate: boolean; bad: boolean; place: 'over' | 'beside' } | null {
+  if (state === 'started') return thisPc ? { text: DOWNLOAD_STARTED, translate: true, bad: false, place: 'over' } : null
+  if (state !== 'failed') return null
+  if (PLAIN_REASONS[why]) return { text: PLAIN_REASONS[why], translate: true, bad: true, place: 'beside' }
+  return why
+    ? { text: why, translate: false, bad: true, place: 'beside' }
+    : { text: 'Could not download. Try again.', translate: true, bad: true, place: 'beside' }
+}

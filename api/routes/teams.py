@@ -8,7 +8,7 @@ Start workers must be a person's press. The owner's #team post takes no token ei
 
 - `POST /teams` (token) makes the team and starts its Lead (workers 0..3 up front, default 0: Lead first). `repos`
   names the GitHub repositories each computer of the team gets (api/github.py, whose own routes are in
-  api/routes/github.py).
+  api/routes/github.py). `files` names paths in the owner's Files that the Lead's computer starts with.
 - `GET /teams` (token) the user's teams. `GET /teams/{id}` (token) the team page's feed.
 - `POST /teams/{id}/messages` the owner writing in #team. A private message to one member is the run's own
   `POST /runs/{run_id}/messages`.
@@ -47,7 +47,7 @@ from api.file_links import file_user
 from api.auth_tokens import token_user_and_row
 from api.routes.runs import get_hub
 from core import apitokens, start_route
-from db.models import User
+from db.models import Team, User
 from db.session import get_db
 
 router = APIRouter()
@@ -74,6 +74,9 @@ class TeamIn(pydantic.BaseModel):
     # checked by api.github.clean_repos, in plain words
     repos: typing.Any = None
     subagents: pydantic.StrictBool = False  # the owner's Subagents switch (api.teams.set_subagents)
+    # Paths in the owner's Files that the Lead's computer starts with, in /home/agent/files: checked by
+    # api.teams.start_files, in plain words
+    files: typing.Any = None
 
 
 class SetupIn(pydantic.BaseModel):
@@ -170,6 +173,7 @@ async def create_team(body: TeamIn, user: User, db: AsyncSession, hub):
     return await team_api.create_team(
         db, hub, user.id, name=body.name, workers=body.workers, models=models, task=body.task, lead_model=body.lead_model,
         gpu=body.gpu, layout=body.layout, auto_start=body.auto_start, repos=body.repos, subagents=body.subagents,
+        files=body.files,
     )
 
 
@@ -179,11 +183,17 @@ async def list_teams(user: User = Depends(token_or_account_user), db: AsyncSessi
 
 
 @router.get("/teams/{team_id}")
-async def get_team(team_id: str, user: User = Depends(token_or_account_user), db: AsyncSession = Depends(get_db)):
+async def get_team(
+    team_id: str, user: User = Depends(token_or_account_user), db: AsyncSession = Depends(get_db), hub=Depends(get_hub),
+):
     team = await team_api.own_team(db, user, team_id)
     from api import team_continue  # imports api.teams
 
     await team_continue.settle(db, team)  # the open edition: a team whose computers are all gone shows as stopped
+    # A computer that ended without a clean stop: its files are saved now if they can be. Nothing for any other team.
+    tid = team.id
+    await team_api.settle_lost(db, hub, team)
+    team = await db.get(Team, tid, populate_existing=True)
     out = await team_api.feed(db, team)
     await db.commit()
     return out

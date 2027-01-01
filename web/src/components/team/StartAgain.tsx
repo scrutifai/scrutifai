@@ -10,6 +10,7 @@ import {
   DELETE_ROW_CONFIRM,
   DELETE_TEAM,
   DELETING,
+  LOST_COME_BACK,
   PROGRAMS_NOT_KEPT,
   START_AGAIN,
   STARTING,
@@ -29,9 +30,10 @@ interface Props {
   name: string // the team's name, for the Delete confirm
   onStarted: () => void // the computers are back: the page reads the team again and shows it live
   onNote: (text: string | null) => void // the line about the agents, shown in the top bar once the page is live
+  lost?: boolean // a computer stopped suddenly and its own last files are not what is saved: Start again has them
 }
 
-export default function StartAgain({ id, name, onStarted, onNote }: Props) {
+export default function StartAgain({ id, name, onStarted, onNote, lost = false }: Props) {
   const [kept, setKept] = useState<KeptState | null>(null)
   const [busy, setBusy] = useState<'starting' | 'deleting' | null>(null)
   const [refused, setRefused] = useState<Refusal | null>(null)
@@ -91,6 +93,7 @@ export default function StartAgain({ id, name, onStarted, onNote }: Props) {
   return (
     <div className="team-again">
       <div className="team-again-text">
+        {kept.can_start && lost && <p className="team-again-lost">{t(LOST_COME_BACK)}</p>}
         {kept.can_start && (
           <p>
             {t(WHAT_COMES_BACK)} {t(PROGRAMS_NOT_KEPT)}

@@ -162,6 +162,10 @@ class FakeRunner:
                 raise data
             yield path, len(data), io.BytesIO(data)
 
+    def list_names(self, c, root):
+        self.log.append(("list_names", root))
+        return [path for path, _ in self.outputs] if root == "/home/agent/output" else []
+
     def iter_previews(self, c):
         self.log.append(("iter_previews",))
         for path, data in self.previews:
@@ -695,15 +699,72 @@ async def test_one_rejected_upload_skips_only_that_file():
     assert log[-1] == ("send", RunStatus(run_id=RUN, status="done", reason="user"))
 
 
-@pytest.mark.parametrize("name", ["report-10:30.csv", "d/a:b", "CON", "aux.txt", "d/nul", "COM1.log", "lpt9",
-                                  "a.", "a ", "a<b", "a>b", 'a"b', "a|b", "a?b", "a*b", "a\x01b"])
+@pytest.mark.parametrize("name", ["a\x01b", "a\\b", "d/../x", "a\nb"])
 async def test_names_storage_rejects_are_skipped_before_upload(name):
+    """The refusals that are about safety: a control sign, a backslash, `..`. Such a file is still left out."""
     sup, _, _, uploads, sent, log = _make(outputs=[(name, b"x"), ("ok.txt", b"1")])
     await sup.start()
     await sup.stop("user")
     assert uploads.files == {("output", "ok.txt"): b"1", ("video", "video.mp4"): b"VIDEO"}
     assert _skipped(sent) == [[name]]
+    assert _renamed(sent) == []
     assert _statuses(sent) == [("running", None), ("done", "user")]
+
+
+def _renamed(sent):
+    return [m.payload["renamed"] for m in sent if isinstance(m, RunEventMsg) and m.kind == "files_renamed"]
+
+
+@pytest.mark.parametrize("name, saved", [
+    ("Screenshot from 2026-12-31 10:22:33.png", "Screenshot from 2026-12-31 10_22_33.png"),
+    ("report-10:30.csv", "report-10_30.csv"), ("d/a:b", "d/a_b"), ("CON", "_CON"), ("aux.txt", "_aux.txt"),
+    ("d/nul", "d/_nul"), ("COM1.log", "_COM1.log"), ("lpt9", "_lpt9"), ("a.", "a"), ("a ", "a"), ("a<b", "a_b"),
+    ("a>b", "a_b"), ('a"b', "a_b"), ("a|b", "a_b"), ("a?b", "a_b"), ("a*b", "a_b"),
+])
+async def test_a_file_is_never_left_out_for_a_sign_windows_cannot_keep(name, saved):
+    """The stop saves it under its cleaned name and tells the server which name that is."""
+    sup, _, _, uploads, sent, log = _make(outputs=[(name, b"x"), ("ok.txt", b"1")])
+    await sup.start()
+    await sup.stop("user")
+    assert uploads.files == {("output", saved): b"x", ("output", "ok.txt"): b"1", ("video", "video.mp4"): b"VIDEO"}
+    assert _skipped(sent) == []
+    assert _renamed(sent) == [{name: saved}]
+    assert _statuses(sent) == [("running", None), ("done", "user")]
+
+
+async def test_two_names_that_become_equal_do_not_write_over_each_other():
+    """The file that has the plain name keeps it, wherever it comes in the list: a cleaned name that is taken gets a
+    number before its ending."""
+    sup, runner, _, uploads, sent, log = _make(outputs=[("a:b.txt", b"colon"), ("a?b.txt", b"mark"), ("a_b.txt", b"plain")])
+    await sup.start()
+    await sup.stop("user")
+    assert uploads.files == {
+        ("output", "a_b.txt"): b"plain", ("output", "a_b (2).txt"): b"colon", ("output", "a_b (3).txt"): b"mark",
+        ("video", "video.mp4"): b"VIDEO",
+    }
+    assert _renamed(sent) == [{"a:b.txt": "a_b (2).txt", "a?b.txt": "a_b (3).txt"}]
+    assert _skipped(sent) == []
+
+
+async def test_the_names_are_asked_for_before_any_file_is_read_and_plain_names_send_no_event():
+    # Never in the middle of a save: a command sent to a computer while a stream of its files is open and not being
+    # read can stay without an answer for good (seen on a real install as a stop that never ended).
+    for outputs in ([("a.txt", b"1"), ("d/b.txt", b"2")], [("a.txt", b"1"), ("shot 10:22.png", b"2"), ("c.txt", b"3")]):
+        sup, runner, _, uploads, sent, log = _make(outputs=outputs)
+        await sup.start()
+        await sup.stop("user")
+        steps = [e[0] for e in log if e[0] in ("list_names", "iter_outputs")]
+        assert steps == ["list_names", "iter_outputs"]
+        assert _renamed(sent) == ([] if len(outputs) == 2 else [{"shot 10:22.png": "shot 10_22.png"}])
+
+
+async def test_a_cleaned_name_that_was_not_uploaded_is_not_named():
+    sup, _, _, uploads, sent, log = _make(outputs=[("a:b.txt", b"1"), ("ok.txt", b"2")])
+    uploads.fail_paths = {"a_b.txt"}
+    await sup.start()
+    await sup.stop("user")
+    assert _skipped(sent) == [["a:b.txt"]]
+    assert _renamed(sent) == []
 
 
 async def test_video_upload_failure_keeps_outputs_and_ends_done():

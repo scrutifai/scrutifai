@@ -4,6 +4,7 @@
 import type { ComponentType } from 'react'
 import { api, saveLink } from '../../api'
 import { batches } from '../../batches'
+import { openFolder, type FolderEnd, type FolderOpts } from '../../openFolder'
 import type { LinkRequest, MemberOutputs, TeamFeed, TeamFiles, TeamMember, TeamResults } from '../../team'
 import { addBody } from '../../teamAdd'
 import type { SetupBody } from '../../teamSetup'
@@ -22,6 +23,9 @@ export interface TeamSource {
   results(): Promise<TeamResults>
   outputs(label: string): Promise<MemberOutputs> // one computer's saved files, asked for when the owner opens it
   link(req: LinkRequest): Promise<string> // a signed link to a file or a zip
+  // Open folder, on the person's own PC (openFolder.ts): the files of a zip's scope are put in a normal folder of
+  // the PC and that folder is opened. A source without it (the dev fixture) only has the zip.
+  folder?(scope: string, opts: FolderOpts): Promise<FolderEnd>
   // channel: a sub-Lead's '#L1'. voice: said in voice mode, so the reply is read aloud and should be short.
   send(target: TeamMember | null, text: string, channel?: string, voice?: boolean): Promise<void>
   accept(proposalId: string, gpu?: Record<string, boolean>): Promise<void> // gpu: the owner's GPU switches by label
@@ -56,6 +60,7 @@ export function realSource(id: string): TeamSource {
     results: () => api<TeamResults>('GET', `/teams/${id}/results`),
     outputs: (label) => api<MemberOutputs>('GET', `/teams/${id}/outputs?${new URLSearchParams({ label }).toString()}`),
     link: async (req) => (await api<{ url: string }>('POST', `/teams/${id}/links`, req)).url,
+    folder: (scope, opts) => openFolder(api, id, scope, opts),
     async send(target, text, channel, voice) {
       const said = voice ? { text, voice: true } : { text }
       if (target) await api('POST', `/runs/${target.run_id}/messages`, said)

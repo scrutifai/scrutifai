@@ -3,6 +3,7 @@
 import { RECORDING_STRINGS } from './teamRecording.ts'
 import type { TeamAdd } from './teamAdd.ts'
 import type { TeamLayout, TeamLimits, TeamSetup } from './teamSetup.ts'
+import { shortWhen } from './lib/format.ts'
 
 export interface FileCount {
   count: number
@@ -17,6 +18,10 @@ export interface TeamMember {
   activity: 'busy' | 'thinking' | 'waiting' | 'quiet' | string // thinking: the agent's log moves, no tool call yet
   files?: FileCount // the files it saved (after it stopped), hidden ones not counted
   saving?: boolean // the team stopped and this computer is still saving its files
+  // It ended without a clean stop (the PC or Docker was closed, its host restarted), and what is saved of it: 'saving'
+  // (from its kept folder, now), 'kept' (saved from its kept folder), 'copy' (its last Save files now copy, made at
+  // `ts`) or 'none'. Null for any other end.
+  lost?: { state: 'saving' | 'kept' | 'copy' | 'none' | string; ts: string | null } | null
   model?: string | null // a model id from TeamFeed.models
   task?: string | null
   job?: string | null // its job title ("QA tester"), from the Lead's proposal or the owner; shown after the label
@@ -237,6 +242,8 @@ export const TEAM_STRINGS = [
   'Stopped',
   '{used} of {max} computers',
   'Every computer has stopped. Its files are saved below and in Files.',
+  'These computers stopped suddenly, so their files were not saved here: {names}.',
+  'These computers stopped suddenly: {names}. Their files below are the copy from the last Save files now, made {time}.',
   'Computers',
   'Workers appear here after you press Start workers.',
   'Chat',
@@ -273,6 +280,28 @@ export const TEAM_STRINGS = [
   'Too big to download (over 25 MB)',
   'Over 25 MB',
   'Could not download. Try again.',
+  'There are no saved files to download here.',
+  'This file is not saved.',
+  'Download started. Look in your Downloads folder.',
+  // Open folder, on the person's own PC (openFolder.ts SAY, kept equal by a test)
+  'Open folder',
+  'Open the folder of {name}',
+  'Open the folder {name}',
+  'Asking this PC…',
+  'Looking at the files…',
+  'Copying {done} of {total} files',
+  'Stop',
+  'Stopped. The files copied so far stay in the folder.',
+  'Opened. The files are in the folder {folder} of your user folder.',
+  'The files are in the folder {folder} of your user folder. ScrutifAI could not open it for you.',
+  'Files you changed were kept: {n}. The new copies have a number in their names.',
+  'Files that could not be copied: {n}. Press Open folder again.',
+  'These are {n} files, {size} in all. Copy them to this PC?',
+  'Copy',
+  'Close',
+  'ScrutifAI on this PC did not answer, so the folder cannot be opened. Start ScrutifAI again, or download the files.',
+  'The folder could not be opened. You can download the files.',
+  'You can download the files.',
   '1 file',
   '{n} files',
   // after the stop (ws-g)
@@ -727,6 +756,46 @@ export function feedPollMs(feed: TeamFeed): number | null {
 
 export function savingLabels(feed: TeamFeed): string[] {
   return feed.stopped_at === null ? [] : feed.members.filter((m) => m.saving).map((m) => m.label)
+}
+
+// ---- a stopped team: what the page says about its files ----
+
+export const ALL_SAVED = 'Every computer has stopped. Its files are saved below and in Files.'
+export const LOST_NOT_SAVED = 'These computers stopped suddenly, so their files were not saved here: {names}.'
+export const LOST_FROM_COPY =
+  'These computers stopped suddenly: {names}. Their files below are the copy from the last Save files now, made {time}.'
+
+// The computers that ended without a clean stop and whose own last files are not what is saved: nothing of them is
+// saved, or only an older copy.
+export function lostLabels(members: TeamMember[]): string[] {
+  return members.filter((m) => m.lost?.state === 'none' || m.lost?.state === 'copy').map((m) => m.label)
+}
+
+// What a stopped team's page says about its files, one line each. It says "saved" only when that is so: a computer
+// that stopped suddenly (the PC or Docker was closed) saved nothing then. Its files are saved from its kept folder
+// when there is one (then they are saved like any other), or its last Save files now copy stands for them, and the
+// page says which copy and from when (the oldest one, when several computers have one). `when`: how a time is shown.
+export function stoppedLines(
+  members: TeamMember[], when: (iso: string) => string = shortWhen,
+): { key: string; vars?: Record<string, string> }[] {
+  const none = members.filter((m) => m.lost?.state === 'none')
+  const copy = members.filter((m) => m.lost?.state === 'copy')
+  if (none.length === 0 && copy.length === 0) return [{ key: ALL_SAVED }]
+  const lines: { key: string; vars?: Record<string, string> }[] = []
+  if (none.length > 0) lines.push({ key: LOST_NOT_SAVED, vars: { names: none.map((m) => m.label).join(', ') } })
+  if (copy.length > 0) {
+    const times = copy.map((m) => m.lost?.ts).filter((ts): ts is string => typeof ts === 'string').sort()
+    lines.push({
+      key: LOST_FROM_COPY,
+      vars: { names: copy.map((m) => m.label).join(', '), time: times.length > 0 ? when(times[0]) : '?' },
+    })
+  }
+  return lines
+}
+
+// Whether anything is saved to download as one zip: "Download everything" shows only then.
+export function anySaved(members: TeamMember[]): boolean {
+  return members.some((m) => (m.files?.count ?? 0) > 0)
 }
 
 export function sameJson(a: unknown, b: unknown): boolean {

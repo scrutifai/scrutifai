@@ -23,6 +23,7 @@ Your browser sends the session cookie to every web server on this computer that 
 ## Agents that run on this computer
 
 - **The window where `npx scrutifai start` runs acts only on requests the signed-in owner makes in the app**: install an agent tool, start its sign-in, start a team's agents, sign in to ScrutifAI's servers, add ScrutifAI to one of your AI tools. It checks each request first and takes them only from the install on this computer.
+- **Open folder writes a team's saved files only into the folder `ScrutifAI` in your home folder.** That window takes no path and no file name from a page: the install's own server names the files, and every name is cleaned first. It fetches the files only from the install's own address. It only ever opens a folder, never a file.
 - **A sign-in window that ScrutifAI opened is closed by ScrutifAI.** On Windows it runs Windows PowerShell with a fixed script, and stops only that window and its own programs. While the window is open, `~/.scrutifai/agents/sign-in-to-<account>.window.json` holds its process number, start time and a mark.
 - **Agent tools are installed from npm** into `~/.scrutifai/agents`, each at one exact version. Only those copies are run.
 - **The parts of ScrutifAI are downloaded only from the place its own code names**, unless `SCRUTIFAI_REGISTRY` or `SCRUTIFAI_VERSION` is set in the environment ScrutifAI is started from (the installed desktop app does not read them), which no web page, request or list of programs can do.

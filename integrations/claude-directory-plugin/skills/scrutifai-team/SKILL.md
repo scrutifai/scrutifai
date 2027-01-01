@@ -5,7 +5,7 @@ description: Run a ScrutifAI team - a Lead and its workers, each on its own Scru
 
 # ScrutifAI teams
 
-A team is a Lead and its workers, each on its own ScrutifAI computer with its own agent. The Lead has up to 3 workers of its own. The user watches all of
+A team is a Lead and its workers, each on its own ScrutifAI computer with its own agent. The Lead has up to 3 workers of its own, and up to 6 when the owner adds computers. The user watches all of
 them on one page (the watch link), chats with each agent there and gets the shared files. Read the
 `scrutifai-computers` skill too: its rules hold for every computer.
 

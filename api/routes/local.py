@@ -6,6 +6,8 @@ the helper claims, does the work and reports.
 
 - `POST /local/requests` {kind, payload} -> {id}. The signed-in owner (never a `scr_` token: agents hold one).
 - `GET /local/requests/{id}` -> {id, kind, status: queued|running|done|failed, message, result}. The asker only.
+- `POST /local/requests/{id}/stop` -> the same view. The asker only, and only for a kind in STOPPABLE (Open folder's
+  copy): a request that waits or runs ends as failed with ASKER_STOPPED, and the helper's next call for it is a 409.
 - `GET /local/team-limits` -> {pc, plain, deep}: how big a team may be on this PC, for the Start a team form.
 - `POST /local/helper/claim` -> {id, kind, payload}, the oldest queued request, or 204.
 - `POST /local/helper/{id}/progress` {message}: a line for the page while the request runs.
@@ -14,6 +16,9 @@ the helper claims, does the work and reports.
 - `POST /local/helper/{id}/token` -> {token}: a `scr_` token of the asker for the agents of a `start_team` request,
   or for the one AI tool a `connect_tool` request names (contract C5). The tool's token is named after the tool, and
   the one made before under that name is ended first, so a second press never leaves two.
+- `GET /local/helper/{id}/files?after=` -> a page of the files an `open_folder` request copies into a normal folder of
+  the PC, each with a signed link to its bytes (api/team_folder.py). Only while the helper works on that request. The
+  team and the scope are the request's own, and the team must be the asker's.
 The helper routes take `Authorization: Bearer <SCRUTIFAI_LOCAL_TOKEN>` (`api.local_auth.local_helper`: a token of
 32 characters or more, compared in constant time). The Host and Origin rules of api/local_auth.py hold here as for
 every route: the server answers only under this PC's own names, and a request with the owner's cookie must come from
@@ -51,7 +56,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api import local_auth
+from api import local_auth, team_folder
 from api import teams as team_api
 from api.auth import LOCAL_IDENTITY, account_user, user_for_email
 from api.local_auth import local_helper
@@ -83,6 +88,9 @@ TEAM_KIND = "start_team"
 CONNECT_KIND = "connect_tool"
 CONTINUE_KIND = "continue_team"  # team saving: the agents of a team that was started again (api/team_continue.py)
 TOKEN_KINDS = (TEAM_KIND, CONTINUE_KIND, CONNECT_KIND)  # the kinds whose helper work needs the asker's token
+FOLDER_KIND = team_folder.KIND  # Open folder: a team's saved files copied into a normal folder of the PC
+STOPPABLE = (FOLDER_KIND,)  # the kinds the asker may stop (the page's Stop button while the files are copied)
+ASKER_STOPPED = "Stopped."  # not STOPPED: a request its asker stopped never comes back
 # The owner's own AI tools the command-line tool can add ScrutifAI to (cli/src/connect/targets.ts TARGETS, kept equal
 # by a test): payload `target` -> the tool's name. The tool's token is named by `connect_token_name`.
 CONNECT_TOOL_NAMES = {
@@ -269,6 +277,25 @@ async def read(request_id: str, user: User = Depends(account_user), db: AsyncSes
     return _view(row)
 
 
+@router.post("/local/requests/{request_id}/stop")
+async def stop(request_id: str, user: User = Depends(account_user), db: AsyncSession = Depends(get_db)):
+    """The asker stops a request that waits or runs (the page's Stop while files are copied, and a press nobody on
+    the PC took up). The helper learns it from its next call for the request: a 409. A finished request stays as it
+    ended."""
+    row = await db.get(LocalRequest, _uuid(request_id), with_for_update=True, populate_existing=True)
+    if row is None or row.user_id != user.id:
+        await db.rollback()
+        raise HTTPException(404, "no such request")
+    if row.kind not in STOPPABLE:
+        await db.rollback()
+        raise HTTPException(409, "this request cannot be stopped")
+    if row.status in ("queued", "running"):
+        row.status, row.message, row.finished_at = "failed", ASKER_STOPPED, _now()
+    view = _view(row)
+    await db.commit()
+    return view
+
+
 @router.post("/local/helper/claim")
 async def claim(_: None = Depends(local_helper), db: AsyncSession = Depends(get_db)):
     await _expire(db)
@@ -367,6 +394,27 @@ async def done(request_id: str, body: DoneIn, _: None = Depends(local_helper), d
         for token_id in old:
             await apitokens.revoke(db, user_id, token_id)
     return {"ok": True}
+
+
+@router.get("/local/helper/{request_id}/files")
+async def folder_files(
+    request_id: str, after: str | None = None, _: None = Depends(local_helper), db: AsyncSession = Depends(get_db)
+):
+    """A page of the files an `open_folder` request copies (api.team_folder.listing). Only while the helper works on
+    the request. The team and the scope come from the request the owner's page made, never from this call, and the
+    team must be the asker's own."""
+    row = await _running(db, request_id)
+    if row.kind != FOLDER_KIND:
+        raise HTTPException(409, "this request copies no files")
+    payload = row.payload or {}
+    user = await db.get(User, row.user_id)
+    if user is None:
+        raise HTTPException(404, "no such request")
+    row.heartbeat_at = _now()  # a long list is a sign of life too
+    team_id, scope = payload.get("team"), payload.get("scope")
+    await db.commit()
+    team = await team_api.own_team(db, user, team_id)
+    return await team_folder.listing(db, team, user.id, scope, after)
 
 
 @router.post("/local/helper/{request_id}/token")

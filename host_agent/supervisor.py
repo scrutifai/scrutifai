@@ -105,8 +105,8 @@ from core.slots.app_launch.apps import APPS
 from core.slots.hardware.profiles import with_caps
 from core.settings import settings
 from core.preview import preview_owner
-from core.storage.base import rel_path_ok
-from host_agent.docker_runner import OUTPUT_DIR, TEAM_DIR, container_name
+from core.storage.base import clean_rel_path, free_name, rel_path_ok
+from host_agent.docker_runner import KEPT_HOME, KEPT_TEAM, OUTPUT_DIR, TEAM_DIR, container_name
 from host_agent.preview import SCRIPTS
 from host_agent.snapshots import (
     HOME_FILES_CMD,
@@ -395,6 +395,96 @@ def safe_output_path(path: str) -> str | None:
     """`path` if it is a plain relative path that storage accepts (no absolute path, `..`, empty segment,
     backslash, `:`, or another name storage refuses), else None."""
     return path if rel_path_ok(path) else None
+
+
+RENAMED_MAX = 200  # an event names at most this many files saved under another name
+
+
+class SavedNames:
+    """The name each file of a computer is saved under. A name storage takes is kept. A name with a sign Windows
+    cannot keep (`:` in "Screenshot from 2026-12-31 10:22:33.png") is never a reason to leave the file out: it is
+    saved under its cleaned name (core.storage.base.clean_rel_path), with a number before its ending when another
+    file already has that name. Only a name that stays refused for safety has none.
+
+    `listing` gives the paths of all the files that are being saved. It is asked once, here, so before any file is
+    read, and never in the middle of a save: a command sent to a computer while a stream of its files is open and not
+    being read can stay without an answer for good (seen on a real install as a stop that never ended; 9 of 100
+    in a test, none of 100 when asked first). `renamed`: {the file's own path: its saved path} for every cleaned name
+    it gave."""
+
+    def __init__(self, listing: Callable[[], Iterable[str]]):
+        self.renamed: dict[str, str] = {}
+        try:
+            self._taken: set[str] = {p for p in listing() if rel_path_ok(p)}
+        except Exception as e:  # noqa: BLE001  (no listing: the cleaned names still do not write over each other)
+            log.warning("listing the files to save failed: %s: %s", type(e).__name__, e)
+            self._taken = set()
+
+    def of(self, path: str) -> str | None:
+        if rel_path_ok(path):
+            return path
+        if path in self.renamed:
+            return self.renamed[path]
+        clean = clean_rel_path(path)
+        if clean is None:
+            return None
+        self.renamed[path] = free_name(clean, self._taken)
+        return self.renamed[path]
+
+
+def renamed_payload(renamed: dict[str, str]) -> dict[str, str]:
+    """`renamed` as an event carries it: its first RENAMED_MAX entries."""
+    return dict(list(renamed.items())[:RENAMED_MAX])
+
+
+def save_kept_files(runner, uploader, run_id: str, team_id: str | None, cap: float = math.inf) -> dict:
+    """Blocking: save the files of a kept run whose computer has gone without a clean stop (core.hostproto.SaveKept),
+    read from its kept volumes through `runner.open_kept`: its output folder and, with `team_id` (the team's Lead),
+    the shared folder under team/, uploaded as `output` up to `cap` bytes, as the stop would have saved them.
+    {"files", "bytes", "skipped", "renamed"}. A file whose upload fails is skipped and the rest go on. Raises
+    docker.errors.NotFound when nothing is kept for the run."""
+    c = runner.open_kept(run_id, team_id)
+    out: dict = {"files": 0, "bytes": 0, "skipped": 0, "renamed": {}}
+    try:
+        def shared() -> Iterator[tuple[str, int, IO]]:
+            if not team_id:
+                return
+            for path, size, _mtime, f in runner.iter_files(c, KEPT_TEAM):
+                if not path.startswith(TEAM_TRANSFER + "/"):
+                    yield f"team/{path}", size, f
+
+        def listing() -> Iterator[str]:
+            yield from runner.list_names(c, f"{KEPT_HOME}/output")
+            if team_id:
+                yield from (f"team/{n}" for n in runner.list_names(c, KEPT_TEAM) if not n.startswith(TEAM_TRANSFER + "/"))
+
+        names = SavedNames(listing)
+        outputs = ((path, size, f) for path, size, _mtime, f in runner.iter_files(c, f"{KEPT_HOME}/output"))
+        capped = False
+        for path, size, f in chain(outputs, shared()):
+            safe = names.of(path)
+            if safe is None:
+                log.warning("run %s: kept file %r not storable, skipped", run_id, path)
+                out["skipped"] += 1
+                continue
+            if capped or out["bytes"] + size > cap:
+                capped = True
+                out["skipped"] += 1
+                continue
+            try:
+                uploader(run_id, "output", safe, f, size)
+            except Exception as e:  # noqa: BLE001  (one refused file must not lose the others)
+                log.warning("run %s: upload of kept file %r failed, skipped: %s: %s", run_id, path, type(e).__name__, e)
+                out["skipped"] += 1
+                continue
+            out["files"] += 1
+            out["bytes"] += size
+            if safe != path:
+                out["renamed"][path] = safe
+    finally:
+        runner.close_kept(run_id)
+    out["renamed"] = renamed_payload(out["renamed"])
+    return out
 
 
 class HttpUploader:
@@ -929,12 +1019,14 @@ class RunSupervisor:
         out = {"files": 0, "bytes": 0, "skipped": 0, "stopped": False}
         capped = False
         sources = [self.runner.iter_outputs(self.container), self._team_outputs()]
+        names = self._saved_names()
+        renamed: dict[str, str] = {}
         try:
             for path, size, f in chain(*sources):
                 if self._stop_seen or self.finished:
                     out["stopped"] = True
                     break
-                safe = safe_output_path(path)
+                safe = names.of(path)
                 if safe is None:
                     out["skipped"] += 1
                     continue
@@ -953,11 +1045,27 @@ class RunSupervisor:
                     continue
                 out["files"] += 1
                 out["bytes"] += size
+                if safe != path:
+                    renamed[path] = safe
         finally:
             for it in sources:
                 with contextlib.suppress(Exception):
                     it.close()
+        if renamed:  # the files saved under a cleaned name: {own path: saved path} (SavedNames)
+            out["renamed"] = renamed_payload(renamed)
         return out
+
+    def _saved_names(self) -> SavedNames:
+        """The names for one save of this computer's files: its outputs and, on a team's Lead, the shared folder
+        under team/ (what `iter_outputs` and `_team_outputs` give)."""
+        def listing() -> Iterator[str]:
+            yield from self.runner.list_names(self.container, OUTPUT_DIR)
+            if self.msg.team_lead and self.msg.team_id:
+                for name in self.runner.list_names(self.container, TEAM_DIR):
+                    if not name.startswith(TEAM_TRANSFER + "/"):
+                        yield f"team/{name}"
+
+        return SavedNames(listing)
 
     def _stopping(self) -> bool:
         return self._stop_seen or self.finished
@@ -976,7 +1084,7 @@ class RunSupervisor:
             name = f"team/{name}"
         else:
             return None
-        return safe_output_path(name)
+        return clean_rel_path(name)  # one file: its cleaned name, as the server works it out too (api/teams.py)
 
     def saving_file(self, name: str) -> bool:
         return name in self._saving_one
@@ -1177,6 +1285,7 @@ class RunSupervisor:
                 skipped = await self._run(self._finish_files, None, began)
                 if skipped:
                     await self._send(RunEventMsg(run_id=self.run_id, kind="system", payload=self._skipped_payload(skipped)))
+                await self._send_renamed()
             except Exception:  # not an upload error (those are skipped files): the recorder or the output list
                 log.exception("run %s: stop failed", self.run_id)
                 await self._fail(upload=False)
@@ -1463,8 +1572,10 @@ class RunSupervisor:
         total = 0
         capped = False
         uploaded: list[str] = []
+        names = self._saved_names()
+        self._renamed = {}
         for path, size, f in chain(self.runner.iter_outputs(self.container), self._team_outputs()):
-            safe = safe_output_path(path)
+            safe = names.of(path)
             if safe is None:
                 log.warning("run %s: output path %r not storable, skipped", self.run_id, path)
                 skipped.append(path)
@@ -1483,7 +1594,10 @@ class RunSupervisor:
                 skipped.append(path)
                 continue
             total += size
-            uploaded.append(safe)
+            if safe == path:
+                uploaded.append(safe)  # the files previews are made for: one saved under a cleaned name has none
+            else:
+                self._renamed[path] = safe
         # Previews are made while the desktop is up and uploaded after the video, so the recording never waits.
         previews = previews_from is not None and bool(uploaded) and not abandon.is_set()
         previews = previews and self._make_previews(uploaded, previews_from)
@@ -1606,6 +1720,7 @@ class RunSupervisor:
             abandon.set()  # the worker thread may still run: no further upload starts
         if skipped:
             await self._send_quietly(RunEventMsg(run_id=self.run_id, kind="system", payload=self._skipped_payload(skipped)))
+        await self._send_renamed()
         return await self._take_snapshot(FAIL_UPLOAD_SECONDS - (time.monotonic() - started))
 
     def _snapshot_due(self) -> bool:
@@ -1730,6 +1845,15 @@ class RunSupervisor:
             await self._run(self.runner.destroy, self.run_id)
         except Exception:
             log.exception("run %s: destroy failed", self.run_id)
+
+    async def _send_renamed(self) -> None:
+        """Tell the server which files the stop saved under a cleaned name (`files_renamed`, {"renamed": {own path:
+        saved path}}), so a result named by its own path is found among the saved files. Nothing when there is none."""
+        renamed = getattr(self, "_renamed", None)
+        if renamed:
+            await self._send_quietly(
+                RunEventMsg(run_id=self.run_id, kind="files_renamed", payload={"renamed": renamed_payload(renamed)})
+            )
 
     async def _send_quietly(self, msg: BaseModel) -> None:
         try:

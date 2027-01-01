@@ -1,6 +1,6 @@
 {
   "name": "scrutifai",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Give your AI agent its own computers. Connect Claude Code, Codex, Gemini CLI, Cursor and more to ScrutifAI, and run a team of agents.",
   "type": "module",
   "bin": {

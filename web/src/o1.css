@@ -275,6 +275,20 @@ a.o1-btn:hover { text-decoration: none; }
 .o1-shape { display: flex; flex-direction: column; gap: 8px; }
 .o1-shape p { margin: 0; }
 .o1-shape-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+/* the Start a team box's Files for the team: two buttons, then each chosen file with its size and Remove */
+.o1-files { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px dashed var(--o1-line-strong); border-radius: 12px; }
+.o1-files.is-over { border-color: var(--o1-primary); background: var(--o1-primary-soft); }
+.o1-files p { margin: 0; }
+.o1-files-label { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--o1-muted); }
+.o1-files-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.o1-files-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.o1-files-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; border: 1px solid var(--o1-line); border-radius: 8px; background: #fff; font-size: 14px; line-height: 20px; }
+.o1-files-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--o1-ink); }
+.o1-files-size { flex: none; color: var(--o1-muted); font-variant-numeric: tabular-nums; }
+.o1-files-remove { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--o1-ink-2); text-decoration: underline; cursor: pointer; }
+.o1-files-remove:disabled { opacity: 0.5; cursor: default; }
+.o1-files-why { flex: 1 0 100%; margin: 0; font-size: 13px; }
+.o1-files-list li.is-failed { border-color: var(--o1-danger-line); }
 .o1-box > .error, .o1-box > [role='status'] { margin-top: 12px; }
 .pr-list .pr-row-main select { margin-top: 4px; max-width: 320px; }
 

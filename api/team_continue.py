@@ -57,7 +57,7 @@ from api.file_links import signed_url
 from api.hosts import HostError
 from api.routes import runs as runs_api
 from core.compute.pool import STARTED, is_gpu
-from core.hostproto import KeptFiles
+from core.hostproto import KeptFiles, SaveKept
 from core.sessions.lifecycle import LIVE, Status
 from core.settings import settings
 from core.storage import get_storage, output_key, video_key
@@ -69,7 +69,7 @@ KEPT_WAIT_S = 60.0  # the host measures the volumes: longer than an ordinary com
 RECORDING = "recording"  # the RunFile kind of a recording kept from before a start again
 RECORDING_DIR = "earlier-recordings"
 _LIVE = {s.value for s in LIVE}
-LOST_REASONS = ("host_lost", "computer_lost")
+LOST_REASONS = team_api.LOST_REASONS
 ENDED = "kept_ended"  # the RunEvent kind that says a team's kept files were dealt with after the keep days
 EXPIRE_LOCK_WAIT_S = 1.0  # a team that is being started is left for the next pass
 DISK_LOW = "disk_low"  # the start of the host's refusal for a nearly full disk: "disk_low <free bytes> <needed bytes>"
@@ -351,6 +351,45 @@ async def settle(db: AsyncSession, team: Team) -> bool:
     return True
 
 
+async def save_kept(db: AsyncSession, hub, team: Team, run: Run) -> str:
+    """Ask the host of a member that ended without a clean stop to save its files from its kept folder
+    (core.hostproto.SaveKept): its output folder and, for the Lead, the shared folder, as its stop would have saved
+    them. "saving": the host took it (a `kept_saving` event is recorded, and the host's `kept_saved` says when it is
+    done). "refused": no kept folder, or a host from before this (a failed `kept_saved` is recorded, so it is asked
+    once). "away": the host does not answer now, nothing is recorded. Commits."""
+    if not start_fields(run):
+        await db.rollback()
+        return "refused"
+    host = await db.get(Host, run.host_id, populate_existing=True) if run.host_id is not None else None
+    if host is None or not host.online or not hub.connected(host.name):
+        await db.rollback()
+        return "away"
+    msg = SaveKept(
+        req_id=uuid.uuid4().hex, run_id=str(run.id), team_id=str(team.id), team_lead=run.team_role == "lead",
+        output_limit_bytes=await runs_api._output_limit(db, run.user_id),
+    )
+    host_name, rid = host.name, run.id
+    await db.commit()
+    try:
+        reply = await hub.command(host_name, msg, timeout=KEPT_WAIT_S)
+    except HostError:
+        return "away"
+    if not reply.ok and str(reply.error or "").startswith("this computer is still"):
+        return "away"  # its host has not let go of it yet
+    # The host's `kept_saved` is applied under the same lock (api/hosts.py _apply), so a save that is already done,
+    # or one another reader of the page asked for at the same moment, is seen here and not marked as going again.
+    run = await db.get(Run, rid, with_for_update=True, populate_existing=True)
+    asked = (await team_api.lost_states(db, [run])).get(rid, {}).get("asked")
+    if asked:
+        await db.rollback()
+        return "saving" if reply.ok else "refused"
+    if reply.ok:
+        await record_event(db, run, "kept_saving", {})
+        return "saving"
+    await record_event(db, run, "kept_saved", {"error": str(reply.error or "the host refused")[:300]})
+    return "refused"
+
+
 async def sweep(db: AsyncSession, hub, now: datetime) -> list[tuple[uuid.UUID, str]]:
     """One pass over the teams that are not marked stopped, before the reaper's own (worker/main.py): mark the ones
     whose computers are all gone as stopped ("lost"). Returns what it did. A failure on one team never stops the pass.
@@ -367,6 +406,8 @@ async def sweep(db: AsyncSession, hub, now: datetime) -> list[tuple[uuid.UUID, s
                 continue
             if await settle(db, team):
                 done.append((team_id, "lost"))
+                # The files of its lost computers are saved now, from their kept folders, without waiting for the page.
+                await team_api.settle_lost(db, hub, await db.get(Team, team_id, populate_existing=True))
             else:
                 await db.rollback()
         except Exception:  # noqa: BLE001

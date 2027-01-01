@@ -25,7 +25,7 @@ import { ensurePinnedTools } from './agents/tools.ts';
 import { isModelId, isTeamId } from './agents/validate.ts';
 import { sameStart, SELF_STARTED, startTimes } from './procs.ts';
 import { detectHarnesses, HARNESSES, memberKey, modelsOf, spawnAgent, writePlanFiles, type Found, type LaunchPlan, type MemberSetup, type Model } from './harnesses/index.ts';
-import { buildPrompt, DEEP_LEAD, groupLeadsNote, helpersNote, leadOf, noTaskYet, startingNote } from './prompts.ts';
+import { buildPrompt, DEEP_LEAD, groupLeadsNote, helpersNote, leadOf, noTaskYet, startingNote, withFiles } from './prompts.ts';
 import { HelperLog, forReport } from './agents/helper-log.ts';
 import { againPlan, CONTINUE_NOTE, CONTINUE_RESUME, saveMember, type AgentsAgain } from './continue.ts';
 import {
@@ -42,6 +42,8 @@ interface Member {
   model?: string | null; task?: string | null; agent?: { state: string; detail: string | null } | null;
   /** When its oldest message was sent that its agent has not had. Absent from an older server. */
   unread_since?: string | null;
+  /** The owner's files on its computer, in the server's words for its agent (which files, and where). */
+  files_note?: string | null;
 }
 interface Feed {
   id: string; name: string; stopped_at: string | null; watch_url?: string; url?: string; task?: string | null;
@@ -102,6 +104,8 @@ export interface TeamOpts {
   autoStart?: boolean;
   /** The team's Subagents switch is on from the start (--subagents): the Lead starts before the owner sees the page. */
   subagents?: boolean;
+  /** Paths in the owner's Files that the Lead's computer starts with (the app's Start a team form). */
+  files?: string[];
   pollMs?: number; startTimeoutMs?: number; signal?: AbortSignal;
   /** Recovery from internet drops (reconnect.ts): timings, and the network probe (tests pass fakes). */
   reconnect?: Partial<ReconnectPolicy>; probe?: (url: string) => Promise<boolean>;
@@ -379,7 +383,9 @@ class Launcher {
       LABEL: m.label, RUN_ID: m.run_id, TEAM_NAME: feed.name, TEAM_ID: feed.id,
       TEAM_LIST: feed.members.map((x) => `- ${x.label} (${x.role}), run ${x.run_id}`).join('\n'),
       TEAM_URL: watchUrl, WORKERS: workers.length ? workers.join(', ') : 'none',
-      BRIEF: brief, TASK: m.task ?? (role === 'worker' ? noTaskYet(brief) : brief), MODELS: modelList(this.models),
+      // The owner's files on this member's computer are named after its brief or task, in its first prompt.
+      BRIEF: role === 'lead' ? withFiles(brief, m.files_note) : brief,
+      TASK: withFiles(m.task ?? (role === 'worker' ? noTaskYet(brief) : brief), role === 'lead' ? null : m.files_note), MODELS: modelList(this.models),
       CHANNEL: group ? `#${group}` : '#team', LEADER: group ?? 'Lead',
       DEEP: deep ? DEEP_LEAD : '', GROUPS: deep && role === 'sublead' ? groupLeadsNote(m.label) : '',
       STARTING: startingNote(feed.setup, feed.layout_text),
@@ -720,6 +726,7 @@ export async function runTeam(ctx: Ctx, opts: TeamOpts): Promise<number> {
     const created = await api.post('/teams', { name, workers: opts.workers ?? 0, models, task, ...(leadModel ? { lead_model: leadModel } : {}),
       ...(opts.gpu ? { gpu: true } : {}),
       ...(opts.subagents ? { subagents: true } : {}),
+      ...(opts.files?.length ? { files: opts.files } : {}),
       ...(opts.layout ? { layout: { ...opts.layout, gpu: Boolean(opts.gpu) }, auto_start: opts.autoStart !== false } : {}) });
     teamId = created.id;
     if (opts.layout) {

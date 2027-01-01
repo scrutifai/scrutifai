@@ -216,8 +216,15 @@ async def _final_live(hub, db: AsyncSession, lead: Run) -> list[dict]:
 
 async def results(db: AsyncSession, hub, team: Team, user_id: uuid.UUID) -> dict:
     """{"source", "saving", "delivered", "files": [{label, path, name, note, size, image, missing, url, thumb_url}],
-    "zip_url"}. While the Lead is still saving, `files` is empty and `saving` true."""
+    "zip_url"}. While the Lead is still saving, `files` is empty and `saving` true. `name` is the name the file is
+    saved under (a name storage does not take is cleaned, host_agent/supervisor.py SavedNames); `path` stays the
+    file's own path on the computer."""
     runs = await team_api.members(db, team.id)
+    if team_api.lost_members(runs):  # a computer ended without a clean stop: its files are saved now if they can be
+        tid = team.id
+        await team_api.settle_lost(db, hub, team, runs)
+        team = await db.get(Team, tid, populate_existing=True)
+        runs = await team_api.members(db, tid)
     lead = _lead(runs)
     saved = _scope_saved(team, runs)
     delivered = [dict(d) for d in team.deliverables or []]
@@ -238,18 +245,24 @@ async def results(db: AsyncSession, hub, team: Team, user_id: uuid.UUID) -> dict
                 "size": d.get("size"), "image": _is_image(d["path"]), "missing": False,
                 "url": _file_url(user_id, team.id, d["label"], d["path"]), "thumb_url": None,
             })
-        held = [saved_place(runs, f["label"], f["path"]) for f in out["files"]]
+        held = await team_api.named_places(
+            db, [saved_place(runs, f["label"], f["path"]) for f in out["files"]], {rid: team_api.COPY for rid, _ in copies}
+        )
+        await db.commit()
         if any(p is not None and (p[0].id, p[1]) in copies for p in held):
             out["zip_url"] = signed_url(user_id, f"/teams/{team.id}/zip/results", LINK_TTL_S)
         return out
-    if lead.status in _LIVE:
+    # Saving: the Lead's stop is still saving, or a computer that ended without a clean stop is being saved from
+    # its kept folder.
+    lost = await team_api.lost_states(db, runs)
+    if lead.status in _LIVE or any(st["state"] == "saving" for st in lost.values()):
         out["saving"] = True
         await db.commit()
         return out
     rows = await _saved_rows(db, [r.id for r in runs])
     previews = await _saved_rows(db, [r.id for r in runs], "preview")
+    items = await _named_items(db, _result_items(runs, lead, delivered, rows))
     await db.commit()
-    items = _result_items(runs, lead, delivered, rows)
     for d, place in items:
         row = rows.get((place[0].id, place[1])) if place else None
         label = place[0].team_label if place else d["label"]
@@ -259,7 +272,7 @@ async def results(db: AsyncSession, hub, team: Team, user_id: uuid.UUID) -> dict
         ):
             thumb = _thumb_url(user_id, team.id, label, row.path)
         out["files"].append({
-            "label": label, "path": d["path"], "name": _name(d["path"]), "note": d.get("note"),
+            "label": label, "path": d["path"], "name": _name(row.path if row else d["path"]), "note": d.get("note"),
             "size": row.size_bytes if row else d.get("size"), "image": _is_image(d["path"]), "missing": row is None,
             "url": signed_url(user_id, f"/runs/{row.run_id}/files/output/{row.path}", LINK_TTL_S) if row else None,
             "thumb_url": thumb,
@@ -267,6 +280,12 @@ async def results(db: AsyncSession, hub, team: Team, user_id: uuid.UUID) -> dict
     if any(not f["missing"] for f in out["files"]):
         out["zip_url"] = signed_url(user_id, f"/teams/{team.id}/zip/results", LINK_TTL_S)
     return out
+
+
+async def _named_items(db: AsyncSession, items: list[tuple[dict, tuple | None]], kinds: dict | None = None) -> list:
+    """`_result_items` with each place under the name the file is saved under (api.teams.named_places)."""
+    places = await team_api.named_places(db, [place for _, place in items], kinds)
+    return [(d, place) for (d, _), place in zip(items, places)]
 
 
 def _result_items(runs: list[Run], lead: Run, delivered: list[dict], rows: dict[tuple, RunFile]) -> list[tuple[dict, tuple | None]]:
@@ -435,14 +454,15 @@ async def zip_response(db: AsyncSession, team: Team, scope: str, hidden: bool = 
     if scope == "results":
         lead = _lead(runs)
         delivered = [dict(d) for d in team.deliverables or []]
-        await db.commit()
         used: set[str] = set()
         # After the stop, nothing until the Lead has saved (as `results` says).
         ready = lead is not None and not (team.stopped_at is not None and lead.status in _LIVE)
-        for d, place in _result_items(runs, lead, delivered, rows) if ready else []:
+        items = await _named_items(db, _result_items(runs, lead, delivered, rows), kinds) if ready else []
+        await db.commit()
+        for d, place in items:
             row = rows.get((place[0].id, place[1])) if place else None
-            if row is not None:
-                entries.append((_unique(_name(d["path"]), used), row.run_id, row.path, row.created_at))
+            if row is not None:  # under the name it is saved under: a zip is opened on Windows too
+                entries.append((_unique(_name(row.path), used), row.run_id, row.path, row.created_at))
         what = "results"
     else:
         head, _, folder = scope.partition("/")
