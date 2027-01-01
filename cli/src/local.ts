@@ -1319,6 +1319,10 @@ export async function localStatus(ctx: Ctx, head = 'This PC:'): Promise<boolean>
   const services = parseServices(ps.stdout).filter((s) => s.Service);
   if (!services.length) { ctx.out(`${head} stopped. Start it with: npx scrutifai start`); return true; }
   ctx.out(`${head} ${i.url}`);
+  const dockerVersion = await dk(ctx, docker, ['info', '--format', '{{.ServerVersion}}']);
+  const dockerVer = dockerVersion.code === 0 ? dockerVersion.stdout.trim().split(/\s+/).at(-1) : '';
+  const dockerPart = dockerVer ? `, Docker ${dockerVer}` : '';
+  ctx.out(`  Versions: ScrutifAI ${releaseOf(ctx.env).version}${dockerPart}`);
   const order = Object.keys(PARTS);
   const place = (s: Service) => (order.indexOf(s.Service!) + 1) || order.length + 1;
   for (const s of services.sort((a, b) => place(a) - place(b))) {

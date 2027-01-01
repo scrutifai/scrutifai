@@ -2223,7 +2223,7 @@ test('open when ScrutifAI is not running, or was never set up: says how to start
 
 test('status, local part: the parts in plain words, the computers running now and how to open it', async () => {
   const app = await appServer();
-  const w: World = {};
+  const w: World = { version: '28.1.0' };
   const ctx = await installed(app, w);
   try {
     w.ps = [
@@ -2244,6 +2244,7 @@ test('status, local part: the parts in plain words, the computers running now an
     assert.match(out, /Computer starter\s+running/);
     assert.ok(!/postgres|host-agent|egress/.test(out));
     assert.match(out, /Computers running now: 1 of 4/);
+    assert.match(out, /Versions: ScrutifAI \S+, Docker 28\.1\.0/);
     // it opens in its own window or in the browser, so the line names neither
     assert.ok(ctx.lines.includes('  Open it with: npx scrutifai open'), out);
     assert.ok(!out.includes(envOf(ctx).SCRUTIFAI_LOCAL_TOKEN!) && !/token=|code=/.test(out), 'status shows no sign-in link');
