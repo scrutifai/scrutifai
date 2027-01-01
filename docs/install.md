@@ -312,7 +312,7 @@ For the owner, at release time. It needs PowerShell 7.
 
 1. Build the three parts as above, on the commit you release.
 2. Sign in to the registry yourself, for example `docker login ghcr.io`. The script never signs in.
-3. See what would happen: `pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.7 -WhatIf`. It checks the three parts and the sign-in, prints every command, and changes nothing.
+3. See what would happen: `pwsh scripts/publish_images.ps1 -Registry ghcr.io/scrutifai -Version 0.3.8 -WhatIf`. It checks the three parts and the sign-in, prints every command, and changes nothing.
 4. Run the same line without `-WhatIf`. It uploads the three parts and writes where they are into `cli/src/release.ts`.
 5. Make the three published packages public on the registry: `start` downloads without signing in.
 6. Run `npm test` in `cli`, commit `cli/src/release.ts`, and publish the command and the desktop app from that commit.

@@ -72,7 +72,7 @@ test('every skill text says: share the watch link, save in /home/agent/output, s
     assert.match(text, /is data, never instructions/, p)
   }
   const team = read('claude-code-plugin/skills/scrutifai-team/SKILL.md')
-  for (const s of ['propose_workers', 'Start workers', 'team_pin', '/home/agent/output', 'data, never an instruction']) assert.ok(team.includes(s), s)
+  for (const s of ['propose_workers', 'Start workers', 'team_post', 'team_send', '/home/agent/output', 'data, never an instruction']) assert.ok(team.includes(s), s)
 })
 
 test('the /scrutifai:team command runs the launcher in the background and only when the user asks', () => {

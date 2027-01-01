@@ -173,9 +173,12 @@ TEAMS_PLAIN = (
     "Every computer belongs to a team, and its watch_url is the team page: share it with the user. For work that splits "
     "into parts, start_team makes a team with you as its Lead on a computer of your own (lead_run_id): drive that "
     "computer by its run_id, propose workers with propose_workers (pass the same run_id), and wait for the owner to "
-    "press Start workers, unless the owner's set-up has auto start on: then a proposal that fits starts at once. For a "
-    "job of several tasks, keep the plan and what happens on a board with the gantt command of your computer, where it "
-    "has one (gantt --help): the owner sees a live Gantt chart and gets the record of the job at the end."
+    "press Start workers, unless the owner's set-up has auto start on: then a proposal that fits starts at once. Once "
+    "they run, write to your workers with team_post (all of them) or team_send (one), and follow them with team_status "
+    "and worker_messages, each with the same run_id: send_message reaches only the owner. Their answers come with your "
+    "next tool results and through wait_for_message. For a job of several tasks, keep the plan and what happens on a "
+    "board with the gantt command of your computer, where it has one (gantt --help): the owner sees a "
+    "live Gantt chart and gets the record of the job at the end."
 )
 AUTO_START = (
     "Workers start when the owner presses Start workers, or, when the owner's set-up has auto start on (team_status "
@@ -757,6 +760,23 @@ def team_tools() -> list[dict]:
     """The team tools a member is listed: unchanged where the third level is not allowed (the hosted edition)."""
     tools = TEAM_TOOLS + [PROPOSE_TOOL, DELIVER_TOOL]
     return [_with_repos(_with_deep(t) if team_api.deep_allowed() else t) for t in tools]
+
+
+# The team tools a caller with no member header is listed too: start_team's caller is the Lead by its Lead run's id
+# (`lead_of_run`), so here each of them asks for it. The pin tools stay with the members: a proposal pins each worker's
+# task by itself, and some agent tools take only so many tools.
+LEAD_BY_RUN = {"team_post", "team_send", "team_status", "worker_messages"}
+LEAD_RUN_ID = {"run_id": {"type": "string", "description": "Your Lead computer's run_id: the lead_run_id start_team gave"}}
+
+
+def lead_tools() -> list[dict]:
+    out = []
+    for t in team_tools():
+        if t["name"] in LEAD_BY_RUN:
+            schema = t["inputSchema"]
+            out.append({**t, "inputSchema": _schema({**LEAD_RUN_ID, **schema["properties"]},
+                                                    ["run_id", *schema.get("required", [])])})
+    return out
 
 
 # Tools that act on one run, given by run_id. A team member may name only its own run, except LEAD_WATCH for a Lead.
@@ -1981,7 +2001,7 @@ def _tools_for(member: "Member | None") -> list[dict]:
     if member is not None:
         return TOOLS + team_tools()
     if settings.teams_enabled:
-        return TOOLS + [start_team_tool(), propose_tool(), DELIVER_TOOL] + _again_tools()
+        return TOOLS + [start_team_tool(), propose_tool(), DELIVER_TOOL] + lead_tools() + _again_tools()
     return TOOLS
 
 

@@ -114,16 +114,78 @@ async def _create_solo_run(db) -> uuid.UUID:
     return rid
 
 
-async def test_team_tools_hidden_without_header(client, db, hub):
+LEAD_BY_RUN = {"team_post", "team_send", "team_status", "worker_messages"}  # a Lead with no member header has these
+
+
+async def _listed(client, headers) -> dict:
+    listed = (await client.post("/mcp", json=rpc("tools/list"), headers=headers)).json()["result"]["tools"]
+    return {t["name"]: t for t in listed}
+
+
+async def test_without_a_header_the_lead_tools_are_listed_and_ask_for_the_lead_run(client, db, hub):
+    """start_team's caller has no member header: it is the Lead by its run_id, so each of these tools must ask for it."""
     _, _, heads, auth = await _team(client, db)
-    plain = {t["name"] for t in (await client.post("/mcp", json=rpc("tools/list"), headers=auth)).json()["result"]["tools"]}
-    member = {t["name"] for t in (await client.post("/mcp", json=rpc("tools/list"), headers=heads["W1"])).json()["result"]["tools"]}
-    team_tools = {"team_post", "team_send", "team_pin", "team_unpin", "team_pins", "team_status", "worker_messages"}
-    assert not (plain & team_tools) and team_tools <= member
+    plain, member = await _listed(client, auth), await _listed(client, heads["W1"])
+    assert LEAD_BY_RUN <= set(plain)
+    for name in LEAD_BY_RUN:
+        schema = plain[name]["inputSchema"]
+        assert "lead_run_id" in schema["properties"]["run_id"]["description"], name
+        assert schema["required"] == ["run_id", *member[name]["inputSchema"].get("required", [])], name
+        assert "run_id" not in member[name]["inputSchema"]["properties"], name  # a member's own run is known
+    # pins stay with the members: a proposal pins each worker's task by itself
+    assert not {"team_pin", "team_unpin", "team_pins"} & set(plain)
+    assert {"team_pin", "team_unpin", "team_pins"} <= set(member)
     res = await mcall(client, auth, "team_post", {"text": "hi"})
-    assert res["isError"] and "team" in text_of(res)
+    assert res["isError"] and "run_id" in text_of(res)
     init = (await client.post("/mcp", json=rpc("initialize", {}), headers=heads["W1"])).json()["result"]["instructions"]
     assert "You are W1" in init and teams_mod.TEAM_HEAD in init
+
+
+async def test_the_lead_tools_are_not_listed_where_teams_are_off(client, db, hub, monkeypatch):
+    _, _, _, auth = await _team(client, db)
+    monkeypatch.setattr(settings, "teams_enabled", False)
+    assert not LEAD_BY_RUN & set(await _listed(client, auth))
+
+
+async def test_a_lead_without_a_header_writes_to_its_workers_and_reads_them(client, db, hub):
+    """The whole way with listed tools only: post to all, write to one, read its chat and the team's status."""
+    _, ids, heads, auth = await _team(client, db, workers=2)
+    listed, lead = await _listed(client, auth), {"run_id": str(ids["Lead"])}
+
+    async def use(name, args):
+        assert name in listed, name
+        res = await mcall(client, auth, name, {**lead, **args})
+        assert not res.get("isError"), text_of(res)
+        return text_of(res)
+
+    assert "W1, W2" in await use("team_post", {"text": "Prices in pounds, @W1 @W2"})
+    assert "private" in await use("team_send", {"to": "W2", "text": "Your table is in euros: change it"})
+    w1 = text_of(await mcall(client, heads["W1"], "wait_for_message", {"timeout_s": 1}))
+    w2 = text_of(await mcall(client, heads["W2"], "wait_for_message", {"timeout_s": 1}))
+    assert "Prices in pounds" in w1 and "euros" not in w1
+    assert "Prices in pounds" in w2 and "change it" in w2
+    await mcall(client, heads["W2"], "team_send", {"to": "Lead", "text": "Done, in pounds now"})
+    assert "Done, in pounds now" in await use("team_status", {})  # a worker's answer comes with any of these calls
+    assert "change it" in await use("worker_messages", {"label": "W2"})
+
+
+async def test_without_a_header_only_the_owners_own_lead_run_counts(client, db, hub):
+    _, ids, heads, auth = await _team(client, db, workers=1)
+    _, stranger = await _token(db, "b@example.com")
+    for head, run in [(stranger, ids["Lead"]), (auth, ids["W1"]), (auth, uuid.uuid4()), (auth, "no-uuid")]:
+        for name, args in [("team_post", {"text": "x"}), ("team_send", {"to": "W1", "text": "x"}), ("team_status", {}),
+                           ("worker_messages", {"label": "W1"})]:
+            res = await mcall(client, head, name, {"run_id": str(run), **args})
+            assert res.get("isError") and "lead" in text_of(res).lower(), (name, run)
+    assert "No message yet" in text_of(await mcall(client, heads["W1"], "wait_for_message", {"timeout_s": 1}))
+
+
+async def test_the_plain_instructions_say_how_a_lead_reaches_its_workers(client, db, hub):
+    _, auth = await _token(db, OWNER)
+    init = (await client.post("/mcp", json=rpc("initialize", {}), headers=auth)).json()["result"]["instructions"]
+    for name in LEAD_BY_RUN:
+        assert name in init, name
+    assert "send_message reaches only the owner" in init
 
 
 async def test_rate_limit_per_member(client, db, hub, monkeypatch):

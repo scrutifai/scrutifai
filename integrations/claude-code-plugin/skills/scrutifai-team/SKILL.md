@@ -5,16 +5,19 @@ description: Run a ScrutifAI team - a Lead and its workers, each on its own Scru
 
 # ScrutifAI teams
 
-A team is a Lead and its workers, each on its own ScrutifAI computer with its own agent. The Lead has up to 3 workers of its own, and up to 6 when the owner adds computers. The user watches all of
+A team is a Lead and its workers, each on its own ScrutifAI computer with its own agent. The user watches all of
 them on one page (the watch link), chats with each agent there and gets the shared files. Read the
 `scrutifai-computers` skill too: its rules hold for every computer.
 
-Bigger teams: the Lead can also propose up to 3 sub-Leads (an entry with `role: "lead"` in `propose_workers`). Each
-sub-Lead leads up to 3 workers of its own in its own channel and reports to the Lead. With ScrutifAI on the user's own
+Bigger teams: the Lead can also propose sub-Leads (an entry with `role: "lead"` in `propose_workers`). Each
+sub-Lead leads workers of its own in its own channel and reports to the Lead. With ScrutifAI on the user's own
 PC there is one more level, as an experimental choice: `start_team` takes a `layout` with `group_leads` and
 `group_workers`, and each sub-Lead may then propose up to 3 group Leads with up to 3 workers each (52 computers at
 most, never more than the PC runs at once, and not tested at that size yet). ScrutifAI's servers do not have that
-level. How many computers a team may have depends on where it runs: `team_status` shows the room left.
+level.
+
+How many computers a team may have depends on the user's plan on ScrutifAI's servers, or on the PC when ScrutifAI runs
+there. `team_status` shows it as `seats`.
 
 ## Two ways to start
 
@@ -27,7 +30,7 @@ level. How many computers a team may have depends on where it runs: `team_status
 
 ## The Lead's flow
 
-1. **Plan.** Split the work. Decide how many workers (0 to 3) and a model for each: the model the user names wins;
+1. **Plan.** Split the work. Decide how many workers and a model for each: the model the user names wins;
    otherwise one of the models `team_status` lists. When it lists none (a team you made with `start_team`), leave
    `model` out to run your own tool's default model on the user's computer, or name a model that computer has: an
    exact id or name, or a family word such as `sonnet`. A model it does not have stops that worker, with the reason in
@@ -38,10 +41,13 @@ level. How many computers a team may have depends on where it runs: `team_status
    "Researcher". Then wait for the user: they press **Start workers** on the team page. When the user turned auto start
    on, a proposal that fits their set-up starts at once. Never start workers another way. If the answer says workers need the launcher, give the user the exact
    command it names (`npx scrutifai team --attach <team id>`).
-3. **Organise.** When the workers start, pin the plan and each worker's task with `team_pin`, and post in #team with
-   `team_post`, naming each worker (`@W1 your task is pinned`). Then do your own part on your computer.
-4. **Check.** Use `team_status`, `worker_messages`, and a `screenshot` or `zoom` of a worker's computer. Only look at a
-   worker's computer: never click or type on it.
+3. **Organise.** Proposed tasks are pinned for the workers by themselves. Write to all workers with `team_post`, naming
+   who should act (`@W1 ...`), or to one with `team_send`. Where these tools ask for `run_id`, give your `lead_run_id`.
+   `send_message` goes to the user, not to the workers. Workers' answers come with your next tool results and through
+   `wait_for_message`. Then do your own part on your computer.
+4. **Check.** Use `team_status` and `worker_messages`, and open each worker's files in `/home/agent/team`.
+   `team_status` also gives each worker's `run_id` for a `screenshot` or `zoom`. Only look at a worker's computer:
+   never click or type on it.
 5. **Combine.** Put the final result in `/home/agent/output` on the Lead computer and show it on the desktop.
    `/home/agent/team` is shared by every computer of the team. Files attached to a message arrive in
    `/home/agent/files/from-<sender>/`.
