@@ -10,7 +10,7 @@ MCP tools. The user watches every computer live in the browser and can chat with
 
 ## Start
 
-1. Call `start_computer` (add `files` from `upload_link` and a short `title` when useful). It returns `run_id`,
+1. Call `start_computer` (add a short `title` when useful). It returns `run_id`,
    `team_id` and `watch_url`. Every computer belongs to a team, so the link opens the multi-view.
 2. Give the user the `watch_url` at once, as a link: "Watch it here: <watch_url>".
 3. Post a short numbered plan with `send_message`, then a short note as each step is done.
